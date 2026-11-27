@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) && ! defined( 'WPINC' ) ) {
 }
 
 require_once __DIR__ . '/class-xophz-bazaar-stripe-key.php';
+require_once __DIR__ . '/class-xophz-bazaar-callback-renderer.php';
 
 class Xophz_Bazaar_Checkout_Service {
 
@@ -242,18 +243,24 @@ class Xophz_Bazaar_Checkout_Service {
 			$success_url = $return_url . $sep . "session_id={CHECKOUT_SESSION_ID}&status=success&tier={$tier_id}&purchased={$tier_id}";
 			$cancel_url  = $return_url . $sep . 'status=cancelled';
 		} else {
+			$raw_return_to = ! empty( $query['return_to'] )
+				? (string) $query['return_to']
+				: ( isset( $_SERVER['HTTP_REFERER'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_REFERER'] ) ) : '' );
+			$safe_return_to = Xophz_Bazaar_Callback_Renderer::resolve_trusted_return_url( $raw_return_to );
+			$return_query   = '' !== $safe_return_to ? '&return_to=' . rawurlencode( $safe_return_to ) : '';
+
 			$success_url = ! empty( $query['success_url'] )
 				? esc_url_raw( $query['success_url'] )
 				: ( strpos( $resolved_key, 'chemical-x' ) !== false
 					? "{$return_origin}/?session_id={CHECKOUT_SESSION_ID}&status=success&tier={$tier_id}&device_id={$device_id}"
-					: home_url( "/callback/stripe?status=success&tier={$tier_id}&session_id={CHECKOUT_SESSION_ID}" )
+					: home_url( "/callback/stripe?status=success&tier={$tier_id}{$return_query}&session_id={CHECKOUT_SESSION_ID}" )
 				);
 
 			$cancel_url = ! empty( $query['cancel_url'] )
 				? esc_url_raw( $query['cancel_url'] )
 				: ( strpos( $resolved_key, 'chemical-x' ) !== false
 					? "{$return_origin}/?status=cancelled"
-					: home_url( "/callback/stripe?status=cancel&tier={$tier_id}" )
+					: home_url( "/callback/stripe?status=cancel&tier={$tier_id}{$return_query}" )
 				);
 		}
 
@@ -304,7 +311,7 @@ class Xophz_Bazaar_Checkout_Service {
 		$price        = (float) ( $data['price'] ?? 0 );
 		$product_name = sanitize_text_field( (string) ( $data['product_name'] ?? $data['license'] ?? 'Compass Product' ) );
 		$mode         = ( $data['mode'] ?? 'payment' ) === 'subscription' ? 'subscription' : 'payment';
-		$success_url  = esc_url_raw( (string) ( $data['success_url'] ?? home_url( '/callback/stripe?status=success' ) ) );
+		$success_url  = Xophz_Bazaar_Callback_Renderer::preserve_session_placeholder( (string) ( $data['success_url'] ?? home_url( '/callback/stripe?status=success' ) ) );
 		$cancel_url   = esc_url_raw( (string) ( $data['cancel_url'] ?? home_url( '/callback/stripe?status=cancel' ) ) );
 		$is_diy       = ! empty( $data['is_diy'] );
 		$force_test   = ! empty( $data['force_test'] );

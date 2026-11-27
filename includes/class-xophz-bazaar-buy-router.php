@@ -13,6 +13,8 @@ if ( ! defined( 'ABSPATH' ) && ! defined( 'WPINC' ) ) {
 	die;
 }
 
+require_once __DIR__ . '/class-xophz-bazaar-callback-renderer.php';
+
 class Xophz_Bazaar_Buy_Router {
 
 	/**
@@ -22,6 +24,28 @@ class Xophz_Bazaar_Buy_Router {
 		add_filter( 'query_vars', array( __CLASS__, 'register_query_vars' ) );
 		add_action( 'init', array( __CLASS__, 'register_rewrite_rules' ) );
 		add_action( 'template_redirect', array( __CLASS__, 'handle_template_redirect' ), 1 );
+		add_action( 'template_redirect', array( __CLASS__, 'handle_callback_redirect' ), 20 );
+	}
+
+	/**
+	 * Render /callback/stripe, /checkout/success, and /checkout/cancel when Event Horizon is inactive.
+	 */
+	public static function handle_callback_redirect() {
+		$request_uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+		$path        = strtolower( rtrim( (string) wp_parse_url( $request_uri, PHP_URL_PATH ), '/' ) );
+
+		if ( '/callback/stripe' === $path ) {
+			Xophz_Bazaar_Callback_Renderer::render();
+			exit;
+		}
+		if ( '/checkout/success' === $path ) {
+			Xophz_Bazaar_Callback_Renderer::render( 'success' );
+			exit;
+		}
+		if ( '/checkout/cancel' === $path ) {
+			Xophz_Bazaar_Callback_Renderer::render( 'cancel' );
+			exit;
+		}
 	}
 
 	/**

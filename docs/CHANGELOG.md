@@ -5,10 +5,12 @@ All notable changes to the Compass Bazaar plugin. Newest first.
 ## 2026-11-27
 
 ### Added
+- **Stripe Checkout callback renderer and return routing (`Xophz_Bazaar_Callback_Renderer`, `Xophz_Bazaar_Buy_Router`, #7879)**: Added `/callback/stripe`, `/checkout/success`, and `/checkout/cancel` HTTP 200 landing page rendering for sites without Event Horizon, returning buyers to their originating site/page.
 - **Consulting advisory checkout SKUs (`Xophz_Bazaar_Checkout_Service::get_default_catalog`, #7872)**: Added `consulting/1on1` (`consulting-1on1`, $150) and `consulting/team` (`consulting-team`, $500) one-time Stripe Checkout routes with post-checkout booking disclosure.
 - **Stripe Checkout disclosures and gated ToS consent (`Xophz_Bazaar_Checkout_Service::create_stripe_session`, #7868)**: Added `custom_text[submit][message]` and `custom_text[after_submit][message]` for recurring plans, and gated `consent_collection[terms_of_service]=required` behind `xophz_stripe_tos_url_configured`.
 
 ### Fixed
+- **Return URL preservation in checkout sessions (`Xophz_Bazaar_Checkout_Service`, #7879)**: Propagated trusted `return_to` / `HTTP_REFERER` into default Stripe `success_url` / `cancel_url` and preserved `{CHECKOUT_SESSION_ID}` placeholders during URL sanitization.
 - **WhiteGLOVE concierge hours and subscription interval fallback (`Xophz_Bazaar_Checkout_Service`, #7867, #7868)**: Aligned Platinum (7h), Uranium (10h), Titanium (12h), and Palladium (20h) hours with the website, and changed default subscription interval fallback from `year` to `month`.
 
 ## 2026-11-22
