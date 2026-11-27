@@ -102,6 +102,12 @@ class Xophz_Bazaar_Checkout_Service {
 			'ui-kit-agency'       => array( 'name' => 'Glassmorphic UI Kit (Agency 5-Site License)', 'price' => 149.98, 'mode' => 'payment' ),
 			'ui-kit-unlimited'    => array( 'name' => 'Glassmorphic UI Kit (Unlimited Commercial License)', 'price' => 399.98, 'mode' => 'payment' ),
 			'sovereign-engine'    => array( 'name' => 'Sovereign Ecosystem Engine (Monthly Subscription)', 'price' => 99.98, 'mode' => 'subscription' ),
+
+			// My Compass Consulting Advisory Sessions
+			'consulting/1on1'     => array( 'name' => 'My Compass Consulting: 1-on-1 Architectural Onboarding (60 Min)', 'price' => 150.00, 'mode' => 'payment', 'product' => 'consulting', 'tier' => 'one_on_one' ),
+			'consulting-1on1'     => array( 'name' => 'My Compass Consulting: 1-on-1 Architectural Onboarding (60 Min)', 'price' => 150.00, 'mode' => 'payment', 'product' => 'consulting', 'tier' => 'one_on_one' ),
+			'consulting/team'     => array( 'name' => 'My Compass Consulting: Team Architectural Onboarding Workshop (90 Min)', 'price' => 500.00, 'mode' => 'payment', 'product' => 'consulting', 'tier' => 'team_onboarding' ),
+			'consulting-team'     => array( 'name' => 'My Compass Consulting: Team Architectural Onboarding Workshop (90 Min)', 'price' => 500.00, 'mode' => 'payment', 'product' => 'consulting', 'tier' => 'team_onboarding' ),
 		);
 	}
 
@@ -216,7 +222,7 @@ class Xophz_Bazaar_Checkout_Service {
 
 		$device_id  = sanitize_text_field( (string) ( $query['device_id'] ?? $query['deviceId'] ?? '' ) );
 		$tier_id    = sanitize_key( (string) ( $target_item['tier'] ?? $resolved_key ) );
-		$interval   = $target_item['interval'] ?? ( $query['interval'] ?? ( $mode === 'subscription' ? 'year' : '' ) );
+		$interval   = $target_item['interval'] ?? ( $query['interval'] ?? ( $mode === 'subscription' ? 'month' : '' ) );
 		$trial_days = isset( $target_item['trial_days'] ) ? intval( $target_item['trial_days'] ) : ( isset( $query['trial_days'] ) ? intval( $query['trial_days'] ) : 0 );
 
 		// Determine Success & Cancel URLs
@@ -255,6 +261,7 @@ class Xophz_Bazaar_Checkout_Service {
 			'price'        => $price,
 			'product_name' => $name,
 			'license'      => $name,
+			'product'      => $target_item['product'] ?? '',
 			'mode'         => $mode,
 			'interval'     => $interval,
 			'trial_days'   => $trial_days,
@@ -365,13 +372,32 @@ class Xophz_Bazaar_Checkout_Service {
 			}
 
 			// Legacy Tesseract White Glove setup fee ($749)
-			if ( ! $is_diy && ( strpos( strtolower( $product_name ), 'tesseract' ) !== false || strpos( strtolower( $product_name ), 'white glove' ) !== false ) ) {
+			$has_onboarding = ! $is_diy && ( strpos( strtolower( $product_name ), 'tesseract' ) !== false || strpos( strtolower( $product_name ), 'white glove' ) !== false );
+			if ( $has_onboarding ) {
 				$body['line_items[1][price_data][currency]']               = 'usd';
 				$body['line_items[1][price_data][product_data][name]']     = 'White Glove Setup & Onboarding Fee';
 				$body['line_items[1][price_data][product_data][tax_code]'] = 'txcd_10103000';
 				$body['line_items[1][price_data][unit_amount]']            = 74900;
 				$body['line_items[1][quantity]']                            = 1;
 			}
+
+			$plan_amount = '$' . number_format( $price, 2 );
+			$today_amount = $has_onboarding ? $plan_amount . ' plus the one-time $749.00 onboarding fee' : $plan_amount;
+			$body['custom_text[submit][message]'] = sprintf(
+				'You are charged %1$s today. Your plan then renews automatically at %2$s per %3$s until you cancel. Cancel any time by emailing x@mycompassconsulting.com with the subject "Cancel my plan", at least 1 day before your next billing date. By subscribing you agree to the Terms (%4$s) and Refund Policy (%5$s).',
+				$today_amount,
+				$plan_amount,
+				$interval,
+				home_url( '/terms/' ),
+				home_url( '/refund-policy/' )
+			);
+			$body['custom_text[after_submit][message]'] = 'Cancel any time by emailing x@mycompassconsulting.com with the subject "Cancel my plan" at least 1 day before your next billing date.';
+		} elseif ( sanitize_key( (string) ( $data['product'] ?? '' ) ) === 'consulting' || strpos( strtolower( $product_name ), 'consulting' ) !== false ) {
+			$body['custom_text[submit][message]'] = 'One-time payment. After checkout, book your live session at https://calendar.app.google/Y732Ak5gxuCMVoHo8 or email x@mycompassconsulting.com. Subject to Terms (' . home_url( '/terms-of-service/' ) . ') and Refund Policy (' . home_url( '/refund-policy/' ) . ').';
+		}
+
+		if ( ! empty( get_option( 'xophz_stripe_tos_url_configured', false ) ) ) {
+			$body['consent_collection[terms_of_service]'] = 'required';
 		}
 
 		// Inject tracking metadata
