@@ -2,6 +2,11 @@
 
 All notable changes to the Compass Bazaar plugin. Newest first.
 
+## 2026-12-01
+
+### Added
+- **Product options and variations in the product editor (`Xophz_Compass_Bazaar_Admin_Product_Variations`, #7910)**: `save_product` takes `options` (Size, Color...) and `variations` (price, sale price, SKU, stock, on/off per combination). Options make the product variable; an empty list makes it simple again. Variations are matched by their combination of values; one left out is deleted. Per-variation problems come back as `variation_errors` without stopping the save. Product rows now carry `product_type`, `options`, `variations` and `options_locked` (true for variations on global `pa_*` attributes, which the editor leaves alone). Docs: `docs/plugins/bazaar-product-options.md` in Compass.
+
 ## 2026-11-27
 
 ### Added

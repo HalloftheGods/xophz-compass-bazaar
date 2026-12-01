@@ -244,7 +244,8 @@ class Xophz_Compass_Bazaar_Admin_Product_Query {
       $data['image'] = $p->get_image();
       $data['title'] = $p->get_name();
       $data['stock'] = $p->get_stock_quantity();
-      $rows[]        = $data;
+      // product_type, options, variations, options_locked: the editor's Options card.
+      $rows[]        = array_merge( $data, Xophz_Compass_Bazaar_Admin_Product_Variations::read( $p ) );
     }
     return $rows;
   }

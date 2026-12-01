@@ -114,7 +114,8 @@ class Xophz_Compass_Bazaar_Admin {
 
     try {
       $product_id = (!empty($args->id) && is_numeric($args->id) && intval($args->id) > 0) ? intval($args->id) : 0;
-      $product    = $product_id > 0 ? wc_get_product($product_id) : new WC_Product_Simple();
+      // Options (Size, Color...) make it a variable product; none make it simple again.
+      $product    = Xophz_Compass_Bazaar_Admin_Product_Variations::product_for_save($product_id, $args);
       
       if (!$product) {
         Xophz_Compass::output_json(['success' => false, 'message' => 'Product not found']);
@@ -171,8 +172,18 @@ class Xophz_Compass_Bazaar_Admin {
       if (!$product_id) {
         $product->set_status('publish');
       }
-      
+
+      Xophz_Compass_Bazaar_Admin_Product_Variations::apply_attributes($product, $args);
+
       $product_id = $product->save();
+
+      $variation_problems = $product_id
+        ? Xophz_Compass_Bazaar_Admin_Product_Variations::sync(
+          (int) $product_id,
+          $args,
+          Xophz_Compass_Bazaar_Admin_Product_Stock::client_uuid($args)
+        )
+        : [];
 
       if ($product_id) {
         $image_failed = self::attach_lookup_image($product_id, $args);
@@ -201,6 +212,9 @@ class Xophz_Compass_Bazaar_Admin {
         $response = ['success' => true, 'product' => isset($products[0]) ? $products[0] : null];
         if (!empty($image_failed) || !empty($upload_failed)) {
           $response['image_error'] = 'The product was saved, but its picture could not be fetched.';
+        }
+        if (!empty($variation_problems)) {
+          $response['variation_errors'] = $variation_problems;
         }
       } else {
         $response = ['success' => false, 'message' => 'Failed to save product'];
