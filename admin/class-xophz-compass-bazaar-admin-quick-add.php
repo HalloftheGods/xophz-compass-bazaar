@@ -1642,10 +1642,8 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       ],
     ];
 
-    $last_error = new WP_Error( 'ai_failed', 'Gemini did not answer.' );
-    foreach ( $models as $model ) {
-      $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
-      $response = wp_safe_remote_post( $endpoint, [
+    $post = static function ( string $model ) use ( $api_key, $payload ): array {
+      $response = wp_safe_remote_post( "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", [
         'headers' => [
           'Content-Type'   => 'application/json',
           'x-goog-api-key' => $api_key,
@@ -1654,23 +1652,68 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
         'timeout' => 30,
       ] );
       if ( is_wp_error( $response ) ) {
-        $last_error = $response;
-        continue;
+        return [ 'transport_error' => $response->get_error_message() ];
       }
-      $code = (int) wp_remote_retrieve_response_code( $response );
-      $body = (string) wp_remote_retrieve_body( $response );
-      if ( in_array( $code, [ 404, 429, 503 ], true ) ) {
-        $last_error = new WP_Error( 'gemini_retryable', "Gemini HTTP {$code}" );
-        continue;
-      }
-      if ( $code < 200 || $code >= 300 ) {
-        $err_data = json_decode( $body, true );
-        $msg      = is_array( $err_data ) ? (string) ( $err_data['error']['message'] ?? "Gemini HTTP {$code}" ) : "Gemini HTTP {$code}";
-        return new WP_Error( 'gemini_http_error', $msg );
-      }
-      $decoded = json_decode( $body, true );
-      $text    = is_array( $decoded ) ? (string) ( $decoded['candidates'][0]['content']['parts'][0]['text'] ?? '' ) : '';
-      if ( '' !== $text ) {
+      return [
+        'code' => (int) wp_remote_retrieve_response_code( $response ),
+        'body' => (string) wp_remote_retrieve_body( $response ),
+      ];
+    };
+    $pause = static function ( int $ms ): void {
+      usleep( $ms * 1000 );
+    };
+
+    $result = self::gemini_with_retry( $models, $post, $pause );
+    if ( isset( $result['error_code'] ) ) {
+      return new WP_Error( $result['error_code'], $result['message'] );
+    }
+    return $result;
+  }
+
+  /** Pause before asking a busy model once more. */
+  const GEMINI_RETRY_PAUSE_MS = 1200;
+
+  /**
+   * Ask each model in turn. A busy answer (429, 5xx or a network failure) gets
+   * one more try after a short pause; a missing model (404) is skipped; a
+   * rejected key stops at once. Failures come back in words staff can act on.
+   *
+   * @param string[] $models Model ids, best first.
+   * @param callable $post   fn( string $model ): array{code:int,body:string}|array{transport_error:string}
+   * @param callable $pause  fn( int $ms ): void
+   * @return array{text:string,model:string,input_tokens:int,output_tokens:int}|array{error_code:string,message:string}
+   */
+  public static function gemini_with_retry( array $models, callable $post, callable $pause ): array {
+    $last = [ 'error_code' => 'ai_failed', 'message' => 'Gemini did not answer.' ];
+
+    foreach ( $models as $model ) {
+      for ( $attempt = 1; $attempt <= 2; $attempt++ ) {
+        $answer   = $post( $model );
+        $code     = (int) ( $answer['code'] ?? 0 );
+        $is_busy  = isset( $answer['transport_error'] ) || 429 === $code || $code >= 500;
+        $can_wait = $is_busy && 1 === $attempt;
+
+        if ( $can_wait ) {
+          $pause( self::GEMINI_RETRY_PAUSE_MS );
+          continue;
+        }
+        if ( $is_busy ) {
+          $last = self::gemini_busy_error( $code );
+          break;
+        }
+        if ( 404 === $code ) {
+          break;
+        }
+        if ( $code < 200 || $code >= 300 ) {
+          return self::gemini_http_error( $code, (string) ( $answer['body'] ?? '' ) );
+        }
+
+        $decoded = json_decode( (string) ( $answer['body'] ?? '' ), true );
+        $text    = is_array( $decoded ) ? (string) ( $decoded['candidates'][0]['content']['parts'][0]['text'] ?? '' ) : '';
+        if ( '' === $text ) {
+          $last = [ 'error_code' => 'gemini_empty', 'message' => 'Gemini returned an empty response.' ];
+          break;
+        }
         $usage = is_array( $decoded['usageMetadata'] ?? null ) ? $decoded['usageMetadata'] : [];
         return [
           'text'          => $text,
@@ -1679,9 +1722,39 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
           'output_tokens' => (int) ( $usage['candidatesTokenCount'] ?? 0 ),
         ];
       }
-      $last_error = new WP_Error( 'gemini_empty', 'Gemini returned an empty response.' );
     }
-    return $last_error;
+    return $last;
+  }
+
+  private static function gemini_busy_error( int $code ): array {
+    $is_rate_limited = 429 === $code;
+    if ( $is_rate_limited ) {
+      return [
+        'error_code' => 'gemini_rate_limited',
+        'message'    => "Google's AI is getting too many requests right now. Try again in a minute, or type the name.",
+      ];
+    }
+    return [
+      'error_code' => 'gemini_busy',
+      'message'    => "Google's AI is busy right now. Try again in a minute, or type the name.",
+    ];
+  }
+
+  /** Any other non-2xx: a rejected key gets a pointer to Connectors; else Google's own words. */
+  private static function gemini_http_error( int $code, string $body ): array {
+    $err      = json_decode( $body, true );
+    $google   = is_array( $err ) ? (string) ( $err['error']['message'] ?? '' ) : '';
+    $is_key   = 401 === $code || 403 === $code || false !== stripos( $google, 'API key' );
+    if ( $is_key ) {
+      return [
+        'error_code' => 'gemini_bad_key',
+        'message'    => 'Google rejected the Gemini API key. Update it under Settings > Connectors.',
+      ];
+    }
+    return [
+      'error_code' => 'gemini_http_error',
+      'message'    => '' !== $google ? $google : "Gemini HTTP {$code}",
+    ];
   }
 
   private static function call_openai_vision( string $api_key, string $prompt, string $mime, string $b64 ) {
