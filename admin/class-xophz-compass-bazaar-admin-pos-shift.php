@@ -161,6 +161,15 @@ class Xophz_Compass_Bazaar_Admin_Pos_Shift {
     return number_format( (float) Xophz_Compass_Bazaar_Core_Money::from_minor( $minor ), 2 );
   }
 
+  /** What staff see when wp_mail fails: WordPress's own reason when it gave one. */
+  public static function email_failure_message( string $reason ): string {
+    $clean = trim( preg_replace( '/\s+/', ' ', strip_tags( $reason ) ) );
+    $hint  = "Check the site's email (SMTP) settings.";
+    return '' !== $clean
+      ? "Email not sent: {$clean} {$hint}"
+      : "Email not sent. WordPress gave no reason. {$hint}";
+  }
+
   public function emailShiftSummary() {
     try {
       if ( ! Xophz_Compass_Bazaar_Security_Guard::can_any( 'bazaar_sell' ) ) {
@@ -242,11 +251,22 @@ class Xophz_Compass_Bazaar_Admin_Pos_Shift {
         return;
       }
 
+      // wp_mail only returns false; WordPress says why through wp_mail_failed.
+      $mail_error  = '';
+      $catch_error = static function ( $error ) use ( &$mail_error ) {
+        $mail_error = is_wp_error( $error ) ? $error->get_error_message() : '';
+      };
+      add_action( 'wp_mail_failed', $catch_error );
       $sent = wp_mail( $recipients, "POS Shift Summary - $site_name", $html, $headers );
+      remove_action( 'wp_mail_failed', $catch_error );
+
+      if ( ! $sent ) {
+        error_log( 'bazaar email_shift_summary: wp_mail failed: ' . $mail_error );
+      }
 
       $this->send_json_response( [
         'success' => (bool) $sent,
-        'message' => $sent ? 'Shift summary emailed to ' . implode( ', ', $recipients ) : 'Failed to send email.',
+        'message' => $sent ? 'Shift summary emailed to ' . implode( ', ', $recipients ) : self::email_failure_message( $mail_error ),
       ] );
     } catch ( \Throwable $e ) {
       $this->send_json_response( [ 'success' => false, 'message' => $e->getMessage() ] );
