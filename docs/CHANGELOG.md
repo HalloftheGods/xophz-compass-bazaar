@@ -5,6 +5,7 @@ All notable changes to the Compass Bazaar plugin. Newest first.
 ## 2026-12-01
 
 ### Added
+- **More than one picture in Quick Add (`Xophz_Compass_Bazaar_Admin_Quick_Add`, #7920)**: `bazaar_quick_save` in `create` mode takes an optional `extra_image_data` list. Each picture is a `data:image/...` string; the list is deduplicated and capped at `GALLERY_MAX` (6). The pictures are saved to the Media Library as the new product's WooCommerce gallery, and the first picture (`image_data`) stays the main image. A create that fails partway also deletes the gallery attachments. Docs: `docs/plugins/bazaar-quick-add.md` in Compass.
 - **Product options and variations in the product editor (`Xophz_Compass_Bazaar_Admin_Product_Variations`, #7910)**: `save_product` takes `options` (Size, Color...) and `variations` (price, sale price, SKU, stock, on/off per combination). Options make the product variable; an empty list makes it simple again. Variations are matched by their combination of values; one left out is deleted. Per-variation problems come back as `variation_errors` without stopping the save. Product rows now carry `product_type`, `options`, `variations` and `options_locked` (true for variations on global `pa_*` attributes, which the editor leaves alone). Docs: `docs/plugins/bazaar-product-options.md` in Compass.
 
 ## 2026-11-27

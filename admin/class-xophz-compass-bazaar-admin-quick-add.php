@@ -109,6 +109,8 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
   const TITLE_MAX          = 200;
   const IMAGE_HOSTS        = Xophz_Compass_Bazaar_Barcode_Sources::IMAGE_HOSTS;
   const IMAGE_BUDGET       = 15;
+  // Extra pictures a new item may bring (the product gallery); the first picture is the main image.
+  const GALLERY_MAX        = 6;
   // AI photo guardrails: one cashier scanning a pile cannot run up the AI bill.
   const AI_IMAGE_MAX_BYTES = 4194304; // 4 MB decoded.
   const AI_PER_MINUTE      = 12;
@@ -594,7 +596,8 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       $images      = self::images_to_try( $args->image_url ?? null, $barcode, $user_id );
       $description = isset( $args->description ) && is_string( $args->description ) ? sanitize_textarea_field( $args->description ) : '';
       $image_data  = isset( $args->image_data ) && is_string( $args->image_data ) ? trim( $args->image_data ) : '';
-      return $this->apply_create( $barcode, $title, $price, $qty, $images, $uuid, $user_id, $description, $image_data );
+      $gallery     = self::extra_pictures( $args->extra_image_data ?? null );
+      return $this->apply_create( $barcode, $title, $price, $qty, $images, $uuid, $user_id, $description, $image_data, $gallery );
     }
 
     $product_id = isset( $args->product_id ) && is_numeric( $args->product_id ) ? (int) $args->product_id : 0;
@@ -686,7 +689,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
   }
 
   /** mode create: a new simple product, published, managing stock. */
-  private function apply_create( array $barcode, string $title, float $price, float $qty, array $images, string $uuid, int $user_id, string $client_description = '', string $image_data = '' ): array {
+  private function apply_create( array $barcode, string $title, float $price, float $qty, array $images, string $uuid, int $user_id, string $client_description = '', string $image_data = '', array $gallery = [] ): array {
     self::require_cap( Xophz_Compass_Bazaar_Security_Capabilities::MANAGE_CATALOG );
     self::require_cap( Xophz_Compass_Bazaar_Security_Capabilities::MANAGE_STOCK );
 
@@ -746,6 +749,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       if ( '' === $image ) {
         $image = self::attach_first_image( $product_id, $images, $title );
       }
+      self::store_gallery( $product_id, $gallery, $title );
       // Same path as saveProduct: save first, then write the quantity.
       Xophz_Compass_Bazaar_Admin_Product_Stock::set_quantity(
         $product_id,
@@ -1209,11 +1213,14 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
   /** Remove a product this request just created (and the picture it sideloaded), for a create that failed partway. */
   private static function discard_new_product( int $product_id ): void {
     try {
-      $image_id = (int) get_post_thumbnail_id( $product_id );
-      if ( $image_id > 0 ) {
+      $product   = wc_get_product( $product_id );
+      $image_ids = array_merge(
+        [ (int) get_post_thumbnail_id( $product_id ) ],
+        $product ? array_map( 'intval', $product->get_gallery_image_ids( 'edit' ) ) : []
+      );
+      foreach ( array_filter( $image_ids ) as $image_id ) {
         wp_delete_attachment( $image_id, true );
       }
-      $product = wc_get_product( $product_id );
       if ( $product ) {
         $product->delete( true );
       } else {
@@ -1397,12 +1404,73 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     return true;
   }
 
-  /** Save a captured data-URI product photo into the Media Library and attach it. */
+  /**
+   * The extra pictures sent with a new item, as the gallery will keep them:
+   * picture data only (never a web address), each once, in the order taken,
+   * at most GALLERY_MAX.
+   *
+   * @param mixed $raw extra_image_data from the request.
+   * @return string[]
+   */
+  public static function extra_pictures( $raw ): array {
+    if ( is_object( $raw ) ) {
+      $raw = array_values( get_object_vars( $raw ) );
+    }
+    if ( ! is_array( $raw ) ) {
+      return [];
+    }
+    $kept = [];
+    foreach ( $raw as $picture ) {
+      if ( count( $kept ) >= self::GALLERY_MAX ) {
+        break;
+      }
+      if ( ! is_string( $picture ) ) {
+        continue;
+      }
+      $picture = trim( $picture );
+      if ( ! preg_match( '#^data:image/[\w.+-]+;base64,#i', $picture ) || in_array( $picture, $kept, true ) ) {
+        continue;
+      }
+      $kept[] = $picture;
+    }
+    return $kept;
+  }
+
+  /** Save the extra pictures into the Media Library as the product gallery. A picture that will not save is left out. */
+  private static function store_gallery( int $product_id, array $pictures, string $title ): void {
+    $ids = [];
+    foreach ( $pictures as $picture ) {
+      $id = self::save_uploaded_attachment( $product_id, $picture, $title );
+      if ( $id > 0 ) {
+        $ids[] = $id;
+      }
+    }
+    if ( empty( $ids ) ) {
+      return;
+    }
+    $product = self::fresh( $product_id );
+    $product->set_gallery_image_ids( $ids );
+    $product->save();
+  }
+
+  /** Save a captured data-URI product photo into the Media Library and make it the main image. */
   private static function store_uploaded_image( int $product_id, string $data, string $title ): string {
+    $attach_id = self::save_uploaded_attachment( $product_id, $data, $title );
+    if ( $attach_id < 1 ) {
+      return '';
+    }
+    $product = self::fresh( $product_id );
+    $product->set_image_id( $attach_id );
+    $product->save();
+    return (string) ( wp_get_attachment_url( $attach_id ) ?: '' );
+  }
+
+  /** A captured data-URI photo saved into the Media Library under the product. @return int Attachment id, 0 when it could not be saved. */
+  private static function save_uploaded_attachment( int $product_id, string $data, string $title ): int {
     $raw   = preg_replace( '#^data:image/[\w.+-]+;base64,#i', '', $data );
     $bytes = is_string( $raw ) ? base64_decode( $raw, true ) : false;
     if ( ! is_string( $bytes ) || '' === $bytes || strlen( $bytes ) > 8 * 1024 * 1024 ) {
-      return '';
+      return 0;
     }
     $extensions = [
       'image/jpeg' => 'jpg',
@@ -1412,13 +1480,13 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     ];
     $tmp = wp_tempnam( 'quick-add-photo' );
     if ( ! $tmp ) {
-      return '';
+      return 0;
     }
     file_put_contents( $tmp, $bytes );
     $mime = wp_get_image_mime( $tmp );
     if ( ! $mime || ! isset( $extensions[ $mime ] ) ) {
       wp_delete_file( $tmp );
-      return '';
+      return 0;
     }
     $upload_dir = wp_upload_dir();
     $slug       = sanitize_title( $title ?: 'product-photo' ) ?: 'product-photo';
@@ -1427,7 +1495,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     $moved      = @copy( $tmp, $file_path );
     wp_delete_file( $tmp );
     if ( ! $moved ) {
-      return '';
+      return 0;
     }
     $attach_id = wp_insert_attachment( [
       'post_mime_type' => $mime,
@@ -1436,14 +1504,11 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       'post_status'    => 'inherit',
     ], $file_path, $product_id );
     if ( ! $attach_id || is_wp_error( $attach_id ) ) {
-      return '';
+      return 0;
     }
     require_once ABSPATH . 'wp-admin/includes/image.php';
     wp_update_attachment_metadata( $attach_id, wp_generate_attachment_metadata( $attach_id, $file_path ) );
-    $product = self::fresh( $product_id );
-    $product->set_image_id( (int) $attach_id );
-    $product->save();
-    return (string) ( wp_get_attachment_url( (int) $attach_id ) ?: '' );
+    return (int) $attach_id;
   }
 
   /* ------------------------------------------------------------------ */
