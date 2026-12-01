@@ -80,3 +80,12 @@ $r = $QA::gemini_with_retry( [ 'm1' ], $post, $pause );
 check( 'network: retried after a pause', [ $log->asked, count( $log->paused ), $r['model'] ?? null ], [ [ 'm1', 'm1' ], 1, 'm1' ] );
 
 bazaar_test_standalone( __FILE__ );
+
+// Provider order: only keyed providers, best first; "next" walks that list.
+$keys = [ 'google' => '', 'openai' => 'k1', 'anthropic' => 'k2' ];
+$configured = $QA::ai_configured_providers( $keys );
+check( 'providers: only those with a key, in order', $configured, [ 'openai', 'anthropic' ] );
+check( 'providers: next after the first', $QA::ai_next_provider( $configured, 'openai' ), 'anthropic' );
+check( 'providers: nothing after the last', $QA::ai_next_provider( $configured, 'anthropic' ), '' );
+check( 'providers: unknown provider has no next', $QA::ai_next_provider( $configured, 'google' ), '' );
+check( 'providers: none configured', $QA::ai_configured_providers( [] ), [] );

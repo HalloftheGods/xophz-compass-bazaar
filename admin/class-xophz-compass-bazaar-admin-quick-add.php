@@ -115,6 +115,9 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
   const AI_IMAGE_MAX_BYTES = 4194304; // 4 MB decoded.
   const AI_PER_MINUTE      = 12;
   const AI_PER_DAY         = 300;
+  // One AI call, and everything one provider may spend, in seconds (the web server gives up near 60-100).
+  const AI_CALL_TIMEOUT_SECONDS    = 15;
+  const AI_PROVIDER_BUDGET_SECONDS = 25;
 
   /**
    * The Bazaar caps each action needs (any one of them). Read by
@@ -298,6 +301,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     $args       = Xophz_Compass::get_input_json();
     $image_data = isset( $args->image_data ) && is_string( $args->image_data ) ? trim( $args->image_data ) : '';
     $barcode    = isset( $args->barcode ) && is_string( $args->barcode ) ? sanitize_text_field( $args->barcode ) : '';
+    $provider   = isset( $args->provider ) && is_string( $args->provider ) ? sanitize_key( $args->provider ) : '';
 
     if ( ! preg_match( '#^data:(image/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$#i', $image_data, $matches ) ) {
       self::respond( self::failure( 'invalid_image', 'Take a clear product photo first.' ) );
@@ -316,7 +320,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     self::ai_usage_bump();
 
     try {
-      $result = self::ai_identify_from_photo( $mime, $b64, $barcode );
+      $result = self::ai_identify_from_photo( $mime, $b64, $barcode, $provider );
       self::respond( $result );
     } catch ( \Throwable $e ) {
       error_log( 'bazaar_quick_ai_identify: ' . $e->getMessage() );
@@ -1515,66 +1519,84 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
   /* AI Connectors Vision Identification                                  */
   /* ------------------------------------------------------------------ */
 
-  /** Identify a product title, short description, MSRP, and category from a photo. */
-  private static function ai_identify_from_photo( string $mime, string $b64, string $barcode = '' ): array {
-    $prompt = self::build_ai_vision_prompt( $barcode );
-    $gemini = self::connector_key( 'google' );
-    $openai = self::connector_key( 'openai' );
-    $claude = self::connector_key( 'anthropic' );
+  /** Vision providers in the order they are asked. */
+  const AI_PROVIDERS = [ 'google', 'openai', 'anthropic' ];
 
-    if ( '' === $gemini && '' === $openai && '' === $claude ) {
+  /** Providers that have a key, best first. */
+  public static function ai_configured_providers( array $keys ): array {
+    return array_values( array_filter( self::AI_PROVIDERS, static fn( $id ) => '' !== (string) ( $keys[ $id ] ?? '' ) ) );
+  }
+
+  /** The provider after $current in $configured, or '' when it was the last. */
+  public static function ai_next_provider( array $configured, string $current ): string {
+    $at = array_search( $current, $configured, true );
+    return false === $at ? '' : (string) ( $configured[ $at + 1 ] ?? '' );
+  }
+
+  /**
+   * Identify a product title, short description, MSRP, and category from a photo.
+   *
+   * One provider per request, so the screen can say who is being asked and no
+   * single request outlives the web server's patience. $only names the provider
+   * to ask; '' means the first one with a key. The answer always carries the
+   * provider asked and `next_provider` (who to ask if this one fails, or '').
+   */
+  private static function ai_identify_from_photo( string $mime, string $b64, string $barcode = '', string $only = '' ): array {
+    $prompt     = self::build_ai_vision_prompt( $barcode );
+    $keys       = [
+      'google'    => self::connector_key( 'google' ),
+      'openai'    => self::connector_key( 'openai' ),
+      'anthropic' => self::connector_key( 'anthropic' ),
+    ];
+    $configured = self::ai_configured_providers( $keys );
+
+    if ( [] === $configured ) {
       return self::failure(
         'ai_not_configured',
         'No AI Connector API key is configured. Add Gemini, OpenAI, or Anthropic under Settings > Connectors.'
       );
     }
 
-    $last_error = '';
-    $attempts   = [
-      'google'    => '' !== $gemini ? fn() => self::call_gemini_vision( $gemini, $prompt, $mime, $b64 ) : null,
-      'openai'    => '' !== $openai ? fn() => self::call_openai_vision( $openai, $prompt, $mime, $b64 ) : null,
-      'anthropic' => '' !== $claude ? fn() => self::call_anthropic_vision( $claude, $prompt, $mime, $b64 ) : null,
+    $provider = '' === $only ? $configured[0] : $only;
+    if ( ! in_array( $provider, $configured, true ) ) {
+      return self::failure( 'ai_unknown_provider', 'That AI is not set up. Try again or enter details manually.' );
+    }
+    $next    = self::ai_next_provider( $configured, $provider );
+    $who     = [ 'provider' => $provider, 'next_provider' => $next ];
+    $runners = [
+      'google'    => fn() => self::call_gemini_vision( $keys['google'], $prompt, $mime, $b64 ),
+      'openai'    => fn() => self::call_openai_vision( $keys['openai'], $prompt, $mime, $b64 ),
+      'anthropic' => fn() => self::call_anthropic_vision( $keys['anthropic'], $prompt, $mime, $b64 ),
     ];
 
-    foreach ( $attempts as $provider => $runner ) {
-      if ( null === $runner ) {
-        continue;
-      }
-      $raw = $runner();
-      if ( is_wp_error( $raw ) ) {
-        $last_error = $raw->get_error_message();
-        continue;
-      }
-      $draft = self::parse_ai_product_json( $raw['text'] );
-      if ( null !== $draft ) {
-        $in_tokens  = (int) ( $raw['input_tokens'] ?? 0 );
-        $out_tokens = (int) ( $raw['output_tokens'] ?? 0 );
-        $model_used = (string) ( $raw['model'] ?? '' );
-        return [
-          'success'    => true,
-          'provider'   => $provider,
-          'draft'      => $draft,
-          'usage'      => [
-            'provider'      => $provider,
-            'model'         => $model_used,
-            'input_tokens'  => $in_tokens,
-            'output_tokens' => $out_tokens,
-            'cost_usd'      => self::ai_estimate_cost_usd( $model_used, $in_tokens, $out_tokens ),
-          ],
-          'price_hint' => null !== $draft['msrp'] ? [
-            'low'    => self::price_out( (float) $draft['msrp'] ),
-            'high'   => null,
-            'source' => 'ai',
-          ] : null,
-        ];
-      }
-      $last_error = 'AI returned an unreadable product suggestion.';
+    $raw = $runners[ $provider ]();
+    if ( is_wp_error( $raw ) ) {
+      return self::failure( 'ai_failed', $raw->get_error_message() ) + $who;
     }
-
-    return self::failure(
-      'ai_failed',
-      '' !== $last_error ? $last_error : 'AI could not identify this item. Try again or enter details manually.'
-    );
+    $draft = self::parse_ai_product_json( $raw['text'] );
+    if ( null === $draft ) {
+      return self::failure( 'ai_unreadable', 'AI returned an unreadable product suggestion.' ) + $who;
+    }
+    $in_tokens  = (int) ( $raw['input_tokens'] ?? 0 );
+    $out_tokens = (int) ( $raw['output_tokens'] ?? 0 );
+    $model_used = (string) ( $raw['model'] ?? '' );
+    return [
+      'success'    => true,
+      'provider'   => $provider,
+      'draft'      => $draft,
+      'usage'      => [
+        'provider'      => $provider,
+        'model'         => $model_used,
+        'input_tokens'  => $in_tokens,
+        'output_tokens' => $out_tokens,
+        'cost_usd'      => self::ai_estimate_cost_usd( $model_used, $in_tokens, $out_tokens ),
+      ],
+      'price_hint' => null !== $draft['msrp'] ? [
+        'low'    => self::price_out( (float) $draft['msrp'] ),
+        'high'   => null,
+        'source' => 'ai',
+      ] : null,
+    ] + $who;
   }
 
   private static function build_ai_vision_prompt( string $barcode = '' ): string {
@@ -1660,6 +1682,12 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       'openai'    => [ 'fallback' => 'gpt-4o-mini', 'in' => 900, 'out' => 120 ],
       'anthropic' => [ 'fallback' => 'claude-sonnet-4-20250514', 'in' => 1200, 'out' => 120 ],
     ];
+    $configured = [];
+    foreach ( array_keys( $providers ) as $id ) {
+      if ( '' !== self::connector_key( $id ) ) {
+        $configured[] = $id;
+      }
+    }
     foreach ( $providers as $id => $spec ) {
       if ( '' === self::connector_key( $id ) ) {
         continue;
@@ -1667,6 +1695,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       $model = self::connector_model( $id, $spec['fallback'] );
       return [
         'configured'        => true,
+        'providers'         => $configured,
         'provider'          => $id,
         'model'             => $model,
         'est_input_tokens'  => $spec['in'],
@@ -1676,6 +1705,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     }
     return [
       'configured'        => false,
+      'providers'         => [],
       'provider'          => '',
       'model'             => '',
       'est_input_tokens'  => 0,
@@ -1707,14 +1737,20 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       ],
     ];
 
-    $post = static function ( string $model ) use ( $api_key, $payload ): array {
+    // Whole Gemini step gets one time budget, however many models and retries it takes.
+    $deadline = microtime( true ) + self::AI_PROVIDER_BUDGET_SECONDS;
+    $post     = static function ( string $model ) use ( $api_key, $payload, $deadline ): array {
+      $left = $deadline - microtime( true );
+      if ( $left < 2 ) {
+        return [ 'transport_error' => 'Ran out of time waiting for Google.' ];
+      }
       $response = wp_safe_remote_post( "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", [
         'headers' => [
           'Content-Type'   => 'application/json',
           'x-goog-api-key' => $api_key,
         ],
         'body'    => wp_json_encode( $payload ),
-        'timeout' => 30,
+        'timeout' => min( self::AI_CALL_TIMEOUT_SECONDS, $left ),
       ] );
       if ( is_wp_error( $response ) ) {
         return [ 'transport_error' => $response->get_error_message() ];
@@ -1843,7 +1879,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
           ],
         ],
       ] ),
-      'timeout' => 30,
+      'timeout' => self::AI_CALL_TIMEOUT_SECONDS,
     ] );
     if ( is_wp_error( $response ) ) {
       return $response;
@@ -1896,7 +1932,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
           ],
         ],
       ] ),
-      'timeout' => 30,
+      'timeout' => self::AI_CALL_TIMEOUT_SECONDS,
     ] );
     if ( is_wp_error( $response ) ) {
       return $response;
