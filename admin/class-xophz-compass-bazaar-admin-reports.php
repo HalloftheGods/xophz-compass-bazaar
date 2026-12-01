@@ -90,6 +90,11 @@ class Xophz_Compass_Bazaar_Admin_Reports{
     ]);
   }
 
+  /** Money values from SQL as floats rounded to cents (intval dropped them: $0.99 read as $0). */
+  public static function money_series( array $values ): array {
+    return array_map( static fn( $v ) => round( (float) $v, 2 ), $values );
+  }
+
   public function getTotalOrders(){
     global $wpdb;
 
@@ -136,10 +141,10 @@ class Xophz_Compass_Bazaar_Admin_Reports{
 
     $labels = array_column($results,'month');
     $orders = array_map('intval', array_column($results,'total_orders'));
-    $shipping = array_map('intval', array_column($results,'total_shipping'));
+    $shipping = self::money_series( array_column( $results, 'total_shipping' ) );
 
     $total_orders = array_sum($orders);
-    $total_shipping = array_sum($shipping);
+    $total_shipping = round( array_sum( $shipping ), 2 );
 
     Xophz_Compass::output_json([
       'sparkline' =>  [
@@ -304,9 +309,9 @@ class Xophz_Compass_Bazaar_Admin_Reports{
     }
 
     $years = array_column($results,'month');
-    $totals = array_map('intval', array_column($results,'total_sales'));
+    $totals = self::money_series( array_column( $results, 'total_sales' ) );
 
-    $total_sales = array_sum($totals);
+    $total_sales = round( array_sum( $totals ), 2 );
 
     Xophz_Compass::output_json([
       'sparkline' =>  [
