@@ -113,4 +113,28 @@ $off_en = $S::parse_open_facts( 200, (string) json_encode( [
 ] ), 'openfoodfacts' );
 check( 'openfoodfacts: generic_name_en fallback description', $off_en['product']['description'], 'Unsweetened organic applesauce cups' );
 
+// Smart category matching against store categories.
+$store_cats = [
+  [ 'id' => 23, 'name' => 'Uncategorized', 'slug' => 'uncategorized' ],
+  [ 'id' => 24, 'name' => 'Clothes & Shoes', 'slug' => 'clothes-shoes' ],
+  [ 'id' => 25, 'name' => 'Cosmetics', 'slug' => 'cosmetics' ],
+  [ 'id' => 26, 'name' => 'Party Décor & Supplies', 'slug' => 'party-decor-supplies' ],
+  [ 'id' => 27, 'name' => 'Snacks', 'slug' => 'snacks' ],
+  [ 'id' => 28, 'name' => 'Stationery & Office Supplies', 'slug' => 'stationery-office-supplies' ],
+  [ 'id' => 29, 'name' => 'Toys & Stuffed Animals', 'slug' => 'toys-stuffed-animals' ],
+  [ 'id' => 42, 'name' => 'Books, Puzzles & Activities', 'slug' => 'books-puzzles-activities' ],
+  [ 'id' => 43, 'name' => 'Electronics & Accessories', 'slug' => 'electronics-accessories' ],
+  [ 'id' => 44, 'name' => 'Home & Seasonal', 'slug' => 'home-seasonal' ],
+  [ 'id' => 45, 'name' => 'Outdoor, Garden & Sports', 'slug' => 'outdoor-garden-sports' ],
+];
+
+check( 'match: exact hint wins', $D::match_category_ids( [ 'Snacks' ], 'Pretzel Crisps', '', $store_cats ), [ 27 ] );
+check( 'match: coloring book by title', $D::match_category_ids( [], 'Monster Jam Jumbo Coloring & Activity Book', '', $store_cats ), [ 42 ] );
+check( 'match: sudoku puzzle book', $D::match_category_ids( [], 'PUZZLE BOOK SUDOku 2 titles 12 per title', '', $store_cats ), [ 42 ] );
+check( 'match: usb-c charger to electronics', $D::match_category_ids( [], 'Triple Charger Usb-c Charger', '', $store_cats ), [ 43 ] );
+check( 'match: sprinkler to outdoor/garden', $D::match_category_ids( [], 'Nelson Turbo Heart Oscillating Sprinkler', '', $store_cats ), [ 45 ] );
+check( 'match: napkins to party decor', $D::match_category_ids( [], 'Tasteful Tree Napkins 16 pack', '', $store_cats ), [ 26 ] );
+check( 'match: snowman lantern to home/seasonal', $D::match_category_ids( [], 'Shawshank LEDz Magic Seasons Snowman Flicker Flame Tabletop Lantern', '', $store_cats ), [ 44 ] );
+check( 'match: never picks uncategorized', $D::match_category_ids( [ 'Uncategorized' ], 'Mystery Thing', '', $store_cats ), [] );
+
 bazaar_test_standalone( __FILE__ );

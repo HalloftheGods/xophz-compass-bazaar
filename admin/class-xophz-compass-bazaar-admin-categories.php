@@ -18,6 +18,8 @@ class Xophz_Compass_Bazaar_Admin_Categories {
   public $action_hooks = [
     'wp_ajax_get_categories'         => 'getCategories',
     'wp_ajax_bazaar_create_category' => 'createCategory',
+    'wp_ajax_bazaar_update_category' => 'updateCategory',
+    'wp_ajax_bazaar_delete_category' => 'deleteCategory',
   ];
 
   public function __construct( $plugin_name, $version ) {
@@ -45,16 +47,16 @@ class Xophz_Compass_Bazaar_Admin_Categories {
       $this->require_any( 'bazaar_sell', 'bazaar_manage_catalog', 'bazaar_manage_stock' );
 
       $args = [
-        'meta_key'     => 'order', // phpcs:ignore
-        'orderby'      => 'meta_value_num',
+        'taxonomy'     => 'product_cat',
+        'orderby'      => 'name',
+        'order'        => 'ASC',
         'pad_counts'   => 1,
         'show_count'   => 1,
         'hierarchical' => 1,
         'hide_empty'   => 0,
-        'taxonomy'     => 'product_cat',
       ];
 
-      $categories = get_terms( $args['taxonomy'], $args );
+      $categories = get_terms( $args );
       if ( is_wp_error( $categories ) ) {
         throw new \Exception( $categories->get_error_message() );
       }
@@ -93,22 +95,117 @@ class Xophz_Compass_Bazaar_Admin_Categories {
         throw new \Exception( $res->get_error_message() );
       }
 
+      update_term_meta( (int) $res['term_id'], 'order', 0 );
       $term = get_term( $res['term_id'], 'product_cat' );
 
       $this->send_json_response( [
         'success'  => true,
-        'category' => [
-          'id'    => $term->term_id,
-          'name'  => html_entity_decode( $term->name, ENT_QUOTES, 'UTF-8' ),
-          'slug'  => $term->slug,
-          'count' => $term->count,
-          'text'  => html_entity_decode( $term->name, ENT_QUOTES, 'UTF-8' ) . ' (0)',
-          'value' => $term->slug,
-        ],
+        'category' => self::format_term( $term ),
       ] );
     } catch ( \Throwable $e ) {
       $this->send_json_response( [ 'success' => false, 'message' => $e->getMessage() ] );
     }
+  }
+
+  public function updateCategory() {
+    try {
+      $this->require_any( 'bazaar_manage_catalog' );
+
+      $args = Xophz_Compass_Bazaar_Core_Request::legacy_args();
+      $id   = isset( $args->id ) ? intval( $args->id ) : 0;
+      $name = isset( $args->name ) ? trim( sanitize_text_field( $args->name ) ) : '';
+
+      if ( $id <= 0 ) {
+        throw new \Exception( 'Category ID is required.' );
+      }
+      if ( '' === $name ) {
+        throw new \Exception( 'Category name is required.' );
+      }
+
+      $existing = get_term( $id, 'product_cat' );
+      if ( ! $existing || is_wp_error( $existing ) ) {
+        throw new \Exception( 'Category not found.' );
+      }
+      if ( 'uncategorized' === $existing->slug ) {
+        throw new \Exception( 'Uncategorized cannot be renamed.' );
+      }
+
+      $update_args = [ 'name' => $name ];
+      if ( isset( $args->parent_id ) && is_numeric( $args->parent_id ) ) {
+        $parent = max( 0, intval( $args->parent_id ) );
+        if ( $parent === $id ) {
+          throw new \Exception( 'A category cannot be its own parent.' );
+        }
+        $update_args['parent'] = $parent;
+      }
+
+      $res = wp_update_term( $id, 'product_cat', $update_args );
+      if ( is_wp_error( $res ) ) {
+        throw new \Exception( $res->get_error_message() );
+      }
+
+      $term = get_term( $id, 'product_cat' );
+
+      $this->send_json_response( [
+        'success'  => true,
+        'category' => self::format_term( $term ),
+      ] );
+    } catch ( \Throwable $e ) {
+      $this->send_json_response( [ 'success' => false, 'message' => $e->getMessage() ] );
+    }
+  }
+
+  public function deleteCategory() {
+    try {
+      $this->require_any( 'bazaar_manage_catalog' );
+
+      $args = Xophz_Compass_Bazaar_Core_Request::legacy_args();
+      $id   = isset( $args->id ) ? intval( $args->id ) : 0;
+
+      if ( $id <= 0 ) {
+        throw new \Exception( 'Category ID is required.' );
+      }
+
+      $existing = get_term( $id, 'product_cat' );
+      if ( ! $existing || is_wp_error( $existing ) ) {
+        throw new \Exception( 'Category not found.' );
+      }
+
+      $default_cat_id = (int) get_option( 'default_product_cat', 0 );
+      if ( 'uncategorized' === $existing->slug || ( $default_cat_id > 0 && $default_cat_id === $id ) ) {
+        throw new \Exception( 'The default category cannot be deleted.' );
+      }
+
+      $res = wp_delete_term( $id, 'product_cat' );
+      if ( is_wp_error( $res ) ) {
+        throw new \Exception( $res->get_error_message() );
+      }
+      if ( ! $res ) {
+        throw new \Exception( 'Could not delete category.' );
+      }
+
+      $this->send_json_response( [
+        'success' => true,
+        'id'      => $id,
+      ] );
+    } catch ( \Throwable $e ) {
+      $this->send_json_response( [ 'success' => false, 'message' => $e->getMessage() ] );
+    }
+  }
+
+  /** Format a WP_Term into the standard category payload. */
+  private static function format_term( $term ): array {
+    $decoded_name = html_entity_decode( (string) $term->name, ENT_QUOTES, 'UTF-8' );
+    $count        = absint( $term->count );
+    return [
+      'id'     => (int) $term->term_id,
+      'name'   => $decoded_name,
+      'slug'   => (string) $term->slug,
+      'parent' => (int) $term->parent,
+      'count'  => $count,
+      'text'   => $decoded_name . ' (' . $count . ')',
+      'value'  => (string) $term->slug,
+    ];
   }
 }
 
@@ -154,10 +251,13 @@ class Walker_Simple_String extends Walker {
     $cat_name = html_entity_decode( $cat_name, ENT_QUOTES, 'UTF-8' );
 
     $this->categories[] = [
-      'id'    => $cat->term_id,
-      'name'  => $cat_name,
-      'text'  => $indent . $cat_name . ' (' . absint( $cat->count ) . ')',
-      'value' => $cat->slug,
+      'id'     => (int) $cat->term_id,
+      'name'   => $cat_name,
+      'slug'   => (string) $cat->slug,
+      'parent' => (int) $cat->parent,
+      'count'  => absint( $cat->count ),
+      'text'   => $indent . $cat_name . ' (' . absint( $cat->count ) . ')',
+      'value'  => $cat->slug,
     ];
   }
 

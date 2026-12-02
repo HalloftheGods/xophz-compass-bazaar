@@ -23,7 +23,8 @@ $bazaar_original = [
   'get_orders', 'get_categories', 'create_pos_order', 'get_payment_gateways', 'get_all_payment_gateways',
   'toggle_payment_gateway', 'update_order_status', 'validate_pos_coupon', 'send_pos_receipt',
   'get_pos_customers', 'email_shift_summary', 'get_pos_order_for_refund', 'process_pos_refund',
-  'bazaar_get_coupons', 'bazaar_save_coupon', 'bazaar_delete_coupon', 'bazaar_create_category',
+  'bazaar_get_coupons', 'bazaar_save_coupon', 'bazaar_delete_coupon',
+  'bazaar_create_category', 'bazaar_update_category', 'bazaar_delete_category',
   'bazaar_get_bank_details', 'bazaar_save_bank_details', 'bazaar_pos_gateway_portal',
   'bazaar_pos_authorize_test_payment',
 ];
@@ -56,8 +57,8 @@ $bazaar_sorted = $bazaar_hooks;
 sort( $bazaar_sorted );
 $bazaar_expected = $bazaar_original;
 sort( $bazaar_expected );
-check( 'split: the nine classes register exactly the original 21 actions', $bazaar_sorted, $bazaar_expected );
-check( 'split: 21 actions', count( $bazaar_hooks ), 21 );
+check( 'split: the nine classes register the expected 23 actions', $bazaar_sorted, $bazaar_expected );
+check( 'split: 23 actions', count( $bazaar_hooks ), 23 );
 
 // Module manifest lists the eight new handlers (Admin_Orders is booted by the orchestrator).
 require_once $bazaar_root . '/includes/core/class-xophz-compass-bazaar-core-modules.php';

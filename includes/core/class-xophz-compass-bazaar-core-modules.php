@@ -17,7 +17,7 @@ class Xophz_Compass_Bazaar_Core_Modules {
   const ADMIN_HANDLERS = [
     'Admin_Pos_Sale', 'Admin_Pos_Customers', 'Admin_Pos_Shift', 'Admin_Pos_Refunds',
     'Admin_Coupons', 'Admin_Payment_Settings', 'Admin_Test_Portal', 'Admin_Categories', 'Admin_Pos_Lookup',
-    'Admin_Product_Trash', 'Admin_Product_Details',
+    'Admin_Product_Trash', 'Admin_Product_Details', 'Admin_Product_Seo_Audit',
   ];
 
   /** Booted with (new $class())->register_routes() on rest_api_init. */
@@ -29,6 +29,7 @@ class Xophz_Compass_Bazaar_Core_Modules {
   const HOOK_MODULES = [
     'Security_Capabilities', 'Pricing_Tax_Location', 'Stock_Observer', 'Stock_Order_Lifecycle',
     'Stock_Backfill', 'Checkout_Sweeper', 'Checkout_Payment_Hooks', 'Cli_Commands',
+    'Product_Geo_Schema',
   ];
 
   /**

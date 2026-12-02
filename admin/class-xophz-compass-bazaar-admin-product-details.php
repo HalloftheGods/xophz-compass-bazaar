@@ -109,7 +109,9 @@ class Xophz_Compass_Bazaar_Admin_Product_Details {
   public static function fill_new_product( WC_Product $product, array $details ): array {
     $written = self::fill_descriptions( $product, $details );
     if ( [] === $product->get_category_ids() ) {
-      $ids = self::existing_category_ids( (array) ( $details['category_hints'] ?? [] ) );
+      $title = (string) $product->get_name();
+      $desc  = (string) ( $written['description'] ?? $details['description'] ?? $product->get_description( 'edit' ) );
+      $ids   = self::existing_category_ids( (array) ( $details['category_hints'] ?? [] ), $title, $desc );
       if ( [] !== $ids ) {
         $product->set_category_ids( $ids );
       }
@@ -140,21 +142,33 @@ class Xophz_Compass_Bazaar_Admin_Product_Details {
   }
 
   /**
-   * The id of the most specific category hint (they run general to specific)
-   * that matches an existing product_cat by name, as a one-item list; [] when
-   * none match. Creates nothing.
+   * The id of the best matching existing product_cat for these category hints
+   * and product text, as a one-item list; [] when none match. Creates nothing.
    *
    * @param string[] $hints
+   * @param string   $title
+   * @param string   $description
    * @return int[]
    */
-  public static function existing_category_ids( array $hints ): array {
-    foreach ( array_reverse( $hints ) as $hint ) {
-      $term = get_term_by( 'name', (string) $hint, 'product_cat' );
-      if ( $term instanceof WP_Term && 'uncategorized' !== $term->slug ) {
-        return [ (int) $term->term_id ];
+  public static function existing_category_ids( array $hints, string $title = '', string $description = '' ): array {
+    $terms = get_terms( [
+      'taxonomy'   => 'product_cat',
+      'hide_empty' => false,
+    ] );
+    if ( is_wp_error( $terms ) || ! is_array( $terms ) ) {
+      return [];
+    }
+    $categories = [];
+    foreach ( $terms as $term ) {
+      if ( $term instanceof WP_Term ) {
+        $categories[] = [
+          'id'   => (int) $term->term_id,
+          'name' => (string) $term->name,
+          'slug' => (string) $term->slug,
+        ];
       }
     }
-    return [];
+    return Xophz_Compass_Bazaar_Barcode_Details::match_category_ids( $hints, $title, $description, $categories );
   }
 
   /* ------------------------------------------------------------------ */

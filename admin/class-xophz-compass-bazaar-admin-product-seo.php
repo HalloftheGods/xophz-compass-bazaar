@@ -16,11 +16,14 @@ class Xophz_Compass_Bazaar_Admin_Product_Seo {
   const KEYS = [
     '_wds_title'                => 'text',
     '_wds_metadesc'             => 'text',
+    '_wds_focus-keywords'       => 'text',
     '_wds_canonical'            => 'url',
     '_wds_redirect'             => 'url',
     '_wds_opengraph'            => 'social',
     '_wds_meta-robots-noindex'  => 'flag',
     '_wds_meta-robots-nofollow' => 'flag',
+    '_bazaar_geo_summary'       => 'text',
+    '_bazaar_geo_faqs'          => 'faqs',
   ];
 
   /**
@@ -50,6 +53,21 @@ class Xophz_Compass_Bazaar_Admin_Product_Seo {
           'title'       => sanitize_text_field( (string) ( $value['title'] ?? '' ) ),
           'description' => sanitize_text_field( (string) ( $value['description'] ?? '' ) ),
         ];
+      } elseif ( 'faqs' === $kind ) {
+        $items = is_array( $value ) ? $value : [];
+        $faqs  = [];
+        foreach ( $items as $item ) {
+          $row = is_object( $item ) ? (array) $item : ( is_array( $item ) ? $item : [] );
+          $q   = isset( $row['question'] ) && is_scalar( $row['question'] ) ? trim( sanitize_text_field( (string) $row['question'] ) ) : '';
+          $a   = isset( $row['answer'] ) && is_scalar( $row['answer'] ) ? trim( sanitize_text_field( (string) $row['answer'] ) ) : '';
+          if ( '' !== $q && '' !== $a ) {
+            $faqs[] = [ 'question' => $q, 'answer' => $a ];
+          }
+          if ( count( $faqs ) >= 6 ) {
+            break;
+          }
+        }
+        $out[ $key ] = $faqs;
       } elseif ( 'url' === $kind ) {
         $out[ $key ] = is_scalar( $value ) ? esc_url_raw( trim( (string) $value ) ) : '';
       } else {
@@ -66,6 +84,8 @@ class Xophz_Compass_Bazaar_Admin_Product_Seo {
         $existing = get_post_meta( $product_id, $key, true );
         $value    = array_merge( is_array( $existing ) ? $existing : [], $value );
         $empty    = '' === $value['title'] && '' === $value['description'];
+      } elseif ( 'faqs' === self::KEYS[ $key ] ) {
+        $empty = empty( $value );
       } else {
         $empty = false === $value || '' === $value;
       }
@@ -90,6 +110,8 @@ class Xophz_Compass_Bazaar_Admin_Product_Seo {
           'title'       => (string) ( $value['title'] ?? '' ),
           'description' => (string) ( $value['description'] ?? '' ),
         ];
+      } elseif ( 'faqs' === $kind ) {
+        $out[ $key ] = is_array( $value ) ? array_values( $value ) : [];
       } else {
         $out[ $key ] = is_scalar( $value ) ? (string) $value : '';
       }

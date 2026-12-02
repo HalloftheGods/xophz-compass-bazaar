@@ -136,6 +136,206 @@ class Xophz_Compass_Bazaar_Barcode_Details {
     return $out;
   }
 
+  /**
+   * Match barcode category hints, product title, and description to the best
+   * existing store category. Pure PHP so unit tests run without WordPress.
+   *
+   * @param string[]                                        $hints
+   * @param string                                          $title
+   * @param string                                          $description
+   * @param array<int,array{id:int,name:string,slug:string}> $categories
+   * @return int[] One-item list with the best matching term_id, or [].
+   */
+  public static function match_category_ids(
+    array $hints,
+    string $title,
+    string $description,
+    array $categories
+  ): array {
+    $usable = [];
+    foreach ( $categories as $cat ) {
+      $id   = (int) ( $cat['id'] ?? 0 );
+      $slug = strtolower( trim( (string) ( $cat['slug'] ?? '' ) ) );
+      $name = html_entity_decode( (string) ( $cat['name'] ?? '' ), ENT_QUOTES, 'UTF-8' );
+      if ( $id <= 0 || 'uncategorized' === $slug || '' === trim( $name ) ) {
+        continue;
+      }
+      $usable[] = [
+        'id'     => $id,
+        'name'   => $name,
+        'lower'  => strtolower( trim( $name ) ),
+        'slug'   => $slug,
+        'tokens' => self::tokenize( $name ),
+      ];
+    }
+    if ( [] === $usable ) {
+      return [];
+    }
+
+    // Stage 1: Exact case-insensitive match on category hint (most specific first).
+    foreach ( array_reverse( $hints ) as $hint ) {
+      $needle = strtolower( trim( (string) $hint ) );
+      if ( '' === $needle ) {
+        continue;
+      }
+      foreach ( $usable as $cat ) {
+        if ( $cat['lower'] === $needle || $cat['slug'] === $needle ) {
+          return [ $cat['id'] ];
+        }
+      }
+    }
+
+    // Stage 2: Weighted token overlap + retail domain keyword matching.
+    $sources = [
+      [ 'text' => implode( ' ', $hints ), 'weight' => 4 ],
+      [ 'text' => $title,                 'weight' => 3 ],
+      [ 'text' => $description,           'weight' => 1 ],
+    ];
+
+    $buckets    = self::retail_category_buckets();
+    $best_id    = 0;
+    $best_score = 0;
+
+    foreach ( $usable as $cat ) {
+      $score       = 0;
+      $cat_buckets = self::matching_buckets_for_category( $cat['lower'], $cat['tokens'], $buckets );
+
+      foreach ( $sources as $src ) {
+        $raw_text = strtolower( html_entity_decode( (string) $src['text'], ENT_QUOTES, 'UTF-8' ) );
+        if ( '' === trim( $raw_text ) ) {
+          continue;
+        }
+        $src_tokens = self::tokenize( $raw_text );
+        $weight     = $src['weight'];
+
+        // Direct token overlap with store category name tokens.
+        $overlap = array_intersect( $cat['tokens'], $src_tokens );
+        if ( [] !== $overlap ) {
+          $score += count( $overlap ) * 3 * $weight;
+        }
+
+        // Domain keyword bucket matches (handles multi-word phrases and synonyms).
+        foreach ( $cat_buckets as $bucket_key ) {
+          foreach ( $buckets[ $bucket_key ]['keywords'] as $kw ) {
+            if ( self::contains_phrase( $raw_text, $src_tokens, $kw ) ) {
+              $score += 2 * $weight;
+              break;
+            }
+          }
+        }
+      }
+
+      if ( $score > $best_score ) {
+        $best_score = $score;
+        $best_id    = $cat['id'];
+      }
+    }
+
+    return $best_score >= 4 && $best_id > 0 ? [ $best_id ] : [];
+  }
+
+  /** Retail domain keyword buckets mapping product clues to store category roots. */
+  private static function retail_category_buckets(): array {
+    return [
+      'books'       => [
+        'cat_roots' => [ 'book', 'puzzle', 'activit', 'media', 'reading' ],
+        'keywords'  => [ 'book', 'coloring', 'puzzle', 'sudoku', 'word find', 'word search', 'activity', 'paint with water', 'paperback', 'hardcover', 'comic', 'manga', 'novel', 'bendon', 'kappa', 'school zone' ],
+      ],
+      'electronics' => [
+        'cat_roots' => [ 'electronic', 'tech', 'gadget', 'accessor', 'computer', 'phone' ],
+        'keywords'  => [ 'charger', 'usb', 'usb-c', 'cable', 'adapter', 'battery', 'headphone', 'earbud', 'speaker', 'hdmi', 'bluetooth', 'electronic', 'power bank', 'cord' ],
+      ],
+      'outdoor'     => [
+        'cat_roots' => [ 'outdoor', 'garden', 'lawn', 'sport', 'patio', 'camp', 'swim', 'pool' ],
+        'keywords'  => [ 'sprinkler', 'hose', 'garden', 'lawn', 'diver', 'snorkel', 'swim', 'pool', 'camping', 'patio', 'grill', 'outdoor', 'sport', 'fishing', 'hiking', 'oscillating' ],
+      ],
+      'party'       => [
+        'cat_roots' => [ 'party', 'decor', 'celebrat', 'event' ],
+        'keywords'  => [ 'party', 'napkin', 'balloon', 'streamer', 'confetti', 'new years', 'birthday', 'tablecloth', 'banner', 'assortment', 'favor', 'decor', 'plate', 'cup' ],
+      ],
+      'seasonal'    => [
+        'cat_roots' => [ 'seasonal', 'holiday', 'home', 'living', 'gift' ],
+        'keywords'  => [ 'snowman', 'lantern', 'christmas', 'halloween', 'holiday', 'seasonal', 'ornament', 'wreath', 'candle', 'tabletop', 'flicker', 'magic seasons', 'festive' ],
+      ],
+      'toys'        => [
+        'cat_roots' => [ 'toy', 'stuffed', 'plush', 'game', 'kid' ],
+        'keywords'  => [ 'toy', 'plush', 'stuffed', 'doll', 'action figure', 'lego', 'board game', 'playset', 'fidget', 'nerf', 'hot wheels', 'barbie', 'funko', 'squishmallow' ],
+      ],
+      'snacks'      => [
+        'cat_roots' => [ 'snack', 'food', 'candy', 'grocery', 'beverage', 'drink' ],
+        'keywords'  => [ 'snack', 'candy', 'chips', 'cookie', 'cracker', 'chocolate', 'popcorn', 'gum', 'mint', 'jerky', 'granola', 'pretzel', 'soda', 'drink', 'beverage', 'spread', 'biscuit' ],
+      ],
+      'cosmetics'   => [
+        'cat_roots' => [ 'cosmetic', 'beauty', 'skincare', 'makeup', 'personal' ],
+        'keywords'  => [ 'cosmetic', 'makeup', 'lipstick', 'mascara', 'eyeshadow', 'lotion', 'shampoo', 'conditioner', 'soap', 'nail polish', 'perfume', 'skincare', 'serum', 'beauty', 'cleanser' ],
+      ],
+      'clothes'     => [
+        'cat_roots' => [ 'cloth', 'shoe', 'apparel', 'fashion', 'wear', 'footwear' ],
+        'keywords'  => [ 'shirt', 't-shirt', 'pants', 'jeans', 'dress', 'jacket', 'hoodie', 'sweater', 'sock', 'shoe', 'sneaker', 'boot', 'sandal', 'hat', 'cap', 'apparel', 'clothing', 'footwear' ],
+      ],
+      'stationery'  => [
+        'cat_roots' => [ 'stationery', 'office', 'school', 'craft', 'supply' ],
+        'keywords'  => [ 'pen', 'pencil', 'notebook', 'marker', 'crayon', 'folder', 'binder', 'tape', 'glue', 'stapler', 'envelope', 'planner', 'calendar', 'stationery', 'office', 'highlight' ],
+      ],
+    ];
+  }
+
+  /** @return string[] Bucket keys whose category roots match a store category name. */
+  private static function matching_buckets_for_category( string $cat_lower, array $cat_tokens, array $buckets ): array {
+    $matched = [];
+    foreach ( $buckets as $key => $def ) {
+      foreach ( $def['cat_roots'] as $root ) {
+        if ( false !== strpos( $cat_lower, $root ) || in_array( $root, $cat_tokens, true ) ) {
+          $matched[] = $key;
+          break;
+        }
+      }
+    }
+    return $matched;
+  }
+
+  /** Match single-word keywords against normalized tokens, or multi-word phrases in raw text. */
+  private static function contains_phrase( string $raw_lower, array $tokens, string $keyword ): bool {
+    if ( false !== strpos( $keyword, ' ' ) || false !== strpos( $keyword, '-' ) ) {
+      return false !== strpos( $raw_lower, $keyword );
+    }
+    $norm = self::singularize( $keyword );
+    return in_array( $norm, $tokens, true );
+  }
+
+  /** Split text into normalized lowercase singular tokens without common stop words. */
+  private static function tokenize( string $text ): array {
+    $clean = strtolower( html_entity_decode( $text, ENT_QUOTES, 'UTF-8' ) );
+    $clean = str_replace( [ 'é', 'è', 'ê', 'á', 'à', 'ó', 'ú', 'ñ' ], [ 'e', 'e', 'e', 'a', 'a', 'o', 'u', 'n' ], $clean );
+    $parts = preg_split( '/[^a-z0-9]+/', $clean ) ?: [];
+    $stop  = [ 'and', 'the', 'for', 'with', 'from', 'pack', 'piece', 'pieces', 'title', 'titles', 'bundle', 'box', 'display', 'size', 'page', 'pages', 'set', 'assorted', 'count', 'bundle', 'per', 'his', 'her', 'new' ];
+    $out   = [];
+    foreach ( $parts as $p ) {
+      if ( strlen( $p ) < 3 || is_numeric( $p ) || in_array( $p, $stop, true ) ) {
+        continue;
+      }
+      $norm = self::singularize( $p );
+      if ( ! in_array( $norm, $out, true ) ) {
+        $out[] = $norm;
+      }
+    }
+    return $out;
+  }
+
+  /** Simple English plural-to-singular stemmer for retail nouns. */
+  private static function singularize( string $word ): string {
+    if ( strlen( $word ) > 4 && 'ies' === substr( $word, -3 ) ) {
+      return substr( $word, 0, -3 ) . 'y';
+    }
+    if ( strlen( $word ) > 4 && 'es' === substr( $word, -2 ) && in_array( substr( $word, -3, 1 ), [ 's', 'x', 'z', 'h' ], true ) ) {
+      return substr( $word, 0, -2 );
+    }
+    if ( strlen( $word ) > 3 && 's' === substr( $word, -1 ) && 'ss' !== substr( $word, -2 ) ) {
+      return substr( $word, 0, -1 );
+    }
+    return $word;
+  }
+
   private static function length( string $text ): int {
     return function_exists( 'mb_strlen' ) ? mb_strlen( $text ) : strlen( $text );
   }

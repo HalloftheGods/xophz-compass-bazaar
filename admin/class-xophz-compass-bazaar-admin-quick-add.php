@@ -1278,7 +1278,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     }
     return self::failure(
       'unsupported_product',
-      'This item is set up in a way Quick Add cannot change. Ask Xopher, or use Product Inventory.'
+      'This item is set up in a way Quick Add cannot change. Edit it by clicking the pencil on the Inventory page.'
     );
   }
 
