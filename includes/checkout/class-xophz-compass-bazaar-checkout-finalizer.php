@@ -463,9 +463,16 @@ class Xophz_Compass_Bazaar_Checkout_Finalizer {
       $order->update_meta_data( "_pos_{$key}_optin", 'yes' );
       $order->update_meta_data( "_pos_{$key}_optin_at", $at );
       if ( $customer_id ) {
-        $channel = 'marketing' === $key ? 'email' : $key;
+        $channel   = 'marketing' === $key ? 'email' : $key;
+        $was_opted = 'yes' === get_user_meta( $customer_id, "_marketing_{$channel}_optin", true );
         update_user_meta( $customer_id, "_marketing_{$channel}_optin", 'yes' );
         update_user_meta( $customer_id, "_marketing_{$channel}_optin_at", $at );
+        if ( ! $was_opted ) {
+          $optin_hook = 'email' === $channel
+            ? 'xophz_compass_newsletter_subscribed'
+            : 'xophz_compass_sms_subscribed';
+          do_action( $optin_hook, $customer_id, 'bazaar_pos', (int) $order->get_id() );
+        }
       }
     }
   }

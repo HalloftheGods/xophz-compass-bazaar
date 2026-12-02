@@ -2,6 +2,11 @@
 
 All notable changes to the Compass Bazaar plugin. Newest first.
 
+## 2026-12-02
+
+### Added
+- **First-time marketing opt-in hooks in POS checkout (`Xophz_Compass_Bazaar_Checkout_Finalizer::opt_ins`, #7927)**: Fires `xophz_compass_newsletter_subscribed` and `xophz_compass_sms_subscribed` when a customer opts in to email or SMS marketing for the first time at POS checkout so companion plugins like XP can reward opt-ins without re-triggering on repeat orders.
+
 ## 2026-12-01
 
 ### Added
