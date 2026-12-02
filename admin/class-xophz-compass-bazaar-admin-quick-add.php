@@ -115,6 +115,11 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
   const AI_IMAGE_MAX_BYTES = 4194304; // 4 MB decoded.
   const AI_PER_MINUTE      = 12;
   const AI_PER_DAY         = 300;
+  // Prepaid AI credit: the amount bought (dollars, set in this option) and what the AI has used of it (millionths of a dollar).
+  const AI_CREDIT_OPTION       = 'bazaar_quick_ai_credit_usd';
+  const AI_SPENT_OPTION        = 'bazaar_quick_ai_spent_micro_usd';
+  const AI_TOKENS_OPTION       = 'bazaar_quick_ai_tokens_used';
+  const AI_DEFAULT_CREDIT_USD  = 5.0;
   // One AI call, and everything one provider may spend, in seconds (the web server gives up near 60-100).
   const AI_CALL_TIMEOUT_SECONDS    = 15;
   const AI_PROVIDER_BUDGET_SECONDS = 25;
@@ -278,7 +283,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       'success'     => true,
       'today_count' => $count,
       'items'       => $items,
-      'ai_info'     => self::ai_vision_info(),
+      'ai_info'     => self::ai_vision_info() + [ 'quota' => self::ai_quota() ],
     ] );
   }
 
@@ -313,15 +318,18 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       self::respond( self::failure( 'invalid_image', 'Take a clear product photo first.' ) );
     }
 
-    $refusal = self::ai_guard_refusal( self::ai_decoded_size( $b64 ), self::ai_usage_count( 'minute' ), self::ai_usage_count( 'day' ), (array) apply_filters( 'bazaar_quick_ai_limits', [] ) );
+    $refusal = self::ai_guard_refusal( self::ai_decoded_size( $b64 ), self::ai_usage_count( 'minute' ), self::ai_usage_count( 'day' ), (array) apply_filters( 'bazaar_quick_ai_limits', [] ), (float) self::ai_quota()['left_usd'] );
     if ( null !== $refusal ) {
-      self::respond( self::failure( $refusal['code'], $refusal['message'] ) );
+      self::respond( self::failure( $refusal['code'], $refusal['message'] ) + [ 'quota' => self::ai_quota() ] );
     }
     self::ai_usage_bump();
 
     try {
       $result = self::ai_identify_from_photo( $mime, $b64, $barcode, $provider );
-      self::respond( $result );
+      if ( ! empty( $result['success'] ) && is_array( $result['usage'] ?? null ) ) {
+        self::ai_usage_record( (int) $result['usage']['input_tokens'] + (int) $result['usage']['output_tokens'], (float) $result['usage']['cost_usd'] );
+      }
+      self::respond( $result + [ 'quota' => self::ai_quota() ] );
     } catch ( \Throwable $e ) {
       error_log( 'bazaar_quick_ai_identify: ' . $e->getMessage() );
       self::respond( self::failure( 'ai_failed', 'AI identification failed. Try again or enter details manually.' ) );
@@ -340,12 +348,15 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
    *
    * @return array{code:string,message:string}|null
    */
-  public static function ai_guard_refusal( int $bytes, int $used_minute, int $used_day, array $limits = [] ): ?array {
+  public static function ai_guard_refusal( int $bytes, int $used_minute, int $used_day, array $limits = [], ?float $credit_left_usd = null ): ?array {
     $max_bytes  = (int) ( $limits['max_bytes'] ?? self::AI_IMAGE_MAX_BYTES );
     $per_minute = (int) ( $limits['per_minute'] ?? self::AI_PER_MINUTE );
     $per_day    = (int) ( $limits['per_day'] ?? self::AI_PER_DAY );
     if ( $bytes > $max_bytes ) {
       return [ 'code' => 'image_too_large', 'message' => 'That picture is too big. Take it again a little farther back.' ];
+    }
+    if ( null !== $credit_left_usd && $credit_left_usd <= 0 ) {
+      return [ 'code' => 'ai_out_of_credit', 'message' => 'The AI credit is used up. Type the name instead.' ];
     }
     if ( $used_day >= $per_day ) {
       return [ 'code' => 'ai_daily_limit', 'message' => 'The AI has done its share for today. Type the name instead.' ];
@@ -363,6 +374,63 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
 
   private static function ai_usage_count( string $window ): int {
     return (int) get_transient( self::ai_usage_key( $window ) );
+  }
+
+  /** Add one answered look's tokens and cost to the credit's running totals (cost kept in millionths of a dollar). */
+  private static function ai_usage_record( int $tokens, float $cost_usd ): void {
+    self::ai_add_to_option( self::AI_SPENT_OPTION, (int) round( max( 0.0, $cost_usd ) * 1000000 ) );
+    self::ai_add_to_option( self::AI_TOKENS_OPTION, max( 0, $tokens ) );
+  }
+
+  /** Add to a running total in one step, so two looks finishing together both count. */
+  private static function ai_add_to_option( string $name, int $add ): void {
+    global $wpdb;
+    if ( $add <= 0 ) {
+      return;
+    }
+    add_option( $name, 0, '', 'no' );
+    $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = option_value + %d WHERE option_name = %s", $add, $name ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+    wp_cache_delete( $name, 'options' );
+    wp_cache_delete( 'alloptions', 'options' );
+  }
+
+  /** The AI credit: bought, used, and how many tokens that leaves. */
+  private static function ai_quota(): array {
+    $credit = get_option( self::AI_CREDIT_OPTION, null );
+    $info   = self::ai_vision_info();
+    $tokens = (int) ( $info['est_input_tokens'] + $info['est_output_tokens'] );
+    return self::ai_credit_view(
+      is_numeric( $credit ) ? (float) $credit : self::AI_DEFAULT_CREDIT_USD,
+      (int) get_option( self::AI_SPENT_OPTION, 0 ),
+      (int) get_option( self::AI_TOKENS_OPTION, 0 ),
+      $tokens > 0 ? (float) $info['est_cost_usd'] / $tokens : 0.0,
+      (array) apply_filters( 'bazaar_quick_ai_limits', [] )
+    );
+  }
+
+  /**
+   * Pure shape of the "gas gauge". The credit is the store's own number (what was bought),
+   * not the AI company's balance, which a key cannot read. Tokens left is an estimate:
+   * dollars left over the price of one token, learned from what the looks really cost
+   * once there are enough of them, else from the model's price table.
+   *
+   * @return array{credit_usd:float,spent_usd:float,left_usd:float,tokens_used:int,tokens_left:int,share_left:float,per_minute:int}
+   */
+  public static function ai_credit_view( float $credit_usd, int $spent_micro_usd, int $tokens_used, float $fallback_usd_per_token, array $limits = [] ): array {
+    $credit   = max( 0.0, $credit_usd );
+    $spent    = max( 0, $spent_micro_usd ) / 1000000;
+    $left     = max( 0.0, $credit - $spent );
+    $learned  = $tokens_used >= 1000 && $spent > 0 ? $spent / $tokens_used : 0.0;
+    $price    = $learned > 0 ? $learned : max( 0.0, $fallback_usd_per_token );
+    return [
+      'credit_usd'  => round( $credit, 6 ),
+      'spent_usd'   => round( $spent, 6 ),
+      'left_usd'    => round( $left, 6 ),
+      'tokens_used' => max( 0, $tokens_used ),
+      'tokens_left' => $price > 0 ? (int) floor( $left / $price ) : 0,
+      'share_left'  => $credit > 0 ? round( $left / $credit, 4 ) : 0.0,
+      'per_minute'  => max( 1, (int) ( $limits['per_minute'] ?? self::AI_PER_MINUTE ) ),
+    ];
   }
 
   private static function ai_usage_bump(): void {

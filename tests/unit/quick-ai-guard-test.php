@@ -42,3 +42,22 @@ check( 'ai guard: filtered size cap applies', ( $QA::ai_guard_refusal( 600, 0, 0
 
 // A refusal always carries a message the cashier can read.
 check( 'ai guard: refusal has a message', is_string( $fast['message'] ?? null ) && '' !== $fast['message'], true );
+
+// Out of credit refuses, with plain words; credit left (or unknown) does not.
+$broke = $QA::ai_guard_refusal( 1000, 0, 0, [], 0.0 );
+check( 'ai guard: no credit left is refused', $broke['code'] ?? '', 'ai_out_of_credit' );
+check( 'ai guard: credit left passes', $QA::ai_guard_refusal( 1000, 0, 0, [], 0.01 ), null );
+check( 'ai guard: unknown credit passes', $QA::ai_guard_refusal( 1000, 0, 0 ), null );
+
+// Gas gauge: $5 bought, some used. Price per token is learned from real use once there is enough of it.
+$fresh = $QA::ai_credit_view( 5.0, 0, 0, 0.000001 );
+check( 'credit: nothing used yet, falls back to the table price', [ $fresh['left_usd'], $fresh['tokens_left'], $fresh['share_left'] ], [ 5.0, 5000000, 1.0 ] );
+$used = $QA::ai_credit_view( 5.0, 1000000, 4000000, 0.000001 );
+check( 'credit: $1 spent over 4M tokens leaves $4 at $0.25 per M', [ $used['left_usd'], $used['tokens_left'], $used['share_left'] ], [ 4.0, 16000000, 0.8 ] );
+$few = $QA::ai_credit_view( 5.0, 500, 900, 0.000002 );
+check( 'credit: too few tokens to learn from, uses the table price', $few['tokens_left'], (int) floor( ( 5.0 - 0.0005 ) / 0.000002 ) );
+$gone = $QA::ai_credit_view( 5.0, 6000000, 9000000, 0.000001 );
+check( 'credit: overspent never goes negative', [ $gone['left_usd'], $gone['tokens_left'], $gone['share_left'] ], [ 0.0, 0, 0.0 ] );
+$none = $QA::ai_credit_view( 0.0, 0, 0, 0.000001 );
+check( 'credit: no credit set shows empty', [ $none['left_usd'], $none['share_left'] ], [ 0.0, 0.0 ] );
+check( 'credit: no price known means no token guess', $QA::ai_credit_view( 5.0, 0, 0, 0.0 )['tokens_left'], 0 );
