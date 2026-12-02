@@ -1799,7 +1799,9 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
           continue;
         }
         if ( $is_busy ) {
-          $last = self::gemini_busy_error( $code );
+          $detail = self::gemini_failure_detail( $answer );
+          error_log( "bazaar_quick_ai gemini {$model}: {$detail}" );
+          $last = self::gemini_busy_error( $code, $detail );
           break;
         }
         if ( 404 === $code ) {
@@ -1827,17 +1829,35 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     return $last;
   }
 
-  private static function gemini_busy_error( int $code ): array {
-    $is_rate_limited = 429 === $code;
-    if ( $is_rate_limited ) {
+  /** What actually went wrong, for staff and the log: the connection error, or the HTTP code with Google's own words. */
+  public static function gemini_failure_detail( array $answer ): string {
+    if ( isset( $answer['transport_error'] ) ) {
+      return (string) $answer['transport_error'];
+    }
+    $code   = (int) ( $answer['code'] ?? 0 );
+    $err    = json_decode( (string) ( $answer['body'] ?? '' ), true );
+    $google = is_array( $err ) ? trim( (string) ( $err['error']['message'] ?? '' ) ) : '';
+    $google = strlen( $google ) > 160 ? substr( $google, 0, 160 ) . '...' : $google;
+    return "HTTP {$code}" . ( '' !== $google ? ": {$google}" : '' );
+  }
+
+  private static function gemini_busy_error( int $code, string $detail = '' ): array {
+    $tail = '' !== $detail ? " ({$detail})" : '';
+    if ( 0 === $code ) {
+      return [
+        'error_code' => 'gemini_unreachable',
+        'message'    => "This server could not reach Google's AI{$tail}. Try again, or type the name.",
+      ];
+    }
+    if ( 429 === $code ) {
       return [
         'error_code' => 'gemini_rate_limited',
-        'message'    => "Google's AI is getting too many requests right now. Try again in a minute, or type the name.",
+        'message'    => "Google's AI is getting too many requests right now{$tail}. Try again in a minute, or type the name.",
       ];
     }
     return [
       'error_code' => 'gemini_busy',
-      'message'    => "Google's AI is busy right now. Try again in a minute, or type the name.",
+      'message'    => "Google's AI is busy right now{$tail}. Try again in a minute, or type the name.",
     ];
   }
 

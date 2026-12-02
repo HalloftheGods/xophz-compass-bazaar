@@ -56,7 +56,7 @@ check( 'retry: 404 does not pause', $log->paused, [] );
 [ $post, $pause, $log ] = gemini_script( [ $busy, $busy, $busy, $busy ] );
 $r = $QA::gemini_with_retry( [ 'm1', 'm2' ], $post, $pause );
 check( 'busy: code', $r['error_code'] ?? null, 'gemini_busy' );
-check( 'busy: plain message', $r['message'] ?? null, "Google's AI is busy right now. Try again in a minute, or type the name." );
+check( 'busy: plain message', $r['message'] ?? null, "Google's AI is busy right now (HTTP 503: The model is overloaded.). Try again in a minute, or type the name." );
 
 // Rate limited everywhere.
 [ $post, $pause, $log ] = gemini_script( [ $too_many, $too_many ] );
@@ -89,3 +89,12 @@ check( 'providers: next after the first', $QA::ai_next_provider( $configured, 'o
 check( 'providers: nothing after the last', $QA::ai_next_provider( $configured, 'anthropic' ), '' );
 check( 'providers: unknown provider has no next', $QA::ai_next_provider( $configured, 'google' ), '' );
 check( 'providers: none configured', $QA::ai_configured_providers( [] ), [] );
+
+// A connection failure is not "busy": the real reason is shown.
+$cut = [ 'transport_error' => 'cURL error 6: Could not resolve host: generativelanguage.googleapis.com' ];
+[ $post, $pause, $log ] = gemini_script( [ $cut, $cut, $cut, $cut ] );
+$r = $QA::gemini_with_retry( [ 'm1', 'm2' ], $post, $pause );
+check( 'unreachable: code', $r['error_code'] ?? null, 'gemini_unreachable' );
+check( 'unreachable: message names the cause', $r['message'] ?? null, "This server could not reach Google's AI (cURL error 6: Could not resolve host: generativelanguage.googleapis.com). Try again, or type the name." );
+check( 'detail: connection error text', $QA::gemini_failure_detail( $cut ), 'cURL error 6: Could not resolve host: generativelanguage.googleapis.com' );
+check( 'detail: http code and Google words', $QA::gemini_failure_detail( [ 'code' => 503, 'body' => '{"error":{"message":"Overloaded"}}' ] ), 'HTTP 503: Overloaded' );
