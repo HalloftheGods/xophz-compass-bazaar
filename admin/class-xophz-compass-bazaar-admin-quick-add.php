@@ -668,8 +668,9 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       $images      = self::images_to_try( $args->image_url ?? null, $barcode, $user_id );
       $description = isset( $args->description ) && is_string( $args->description ) ? sanitize_textarea_field( $args->description ) : '';
       $image_data  = isset( $args->image_data ) && is_string( $args->image_data ) ? trim( $args->image_data ) : '';
-      $gallery     = self::extra_pictures( $args->extra_image_data ?? null );
-      return $this->apply_create( $barcode, $title, $price, $qty, $images, $uuid, $user_id, $description, $image_data, $gallery );
+      $gallery      = self::extra_pictures( $args->extra_image_data ?? null );
+      $category_ids = self::parse_category_ids( $args->category_ids ?? null );
+      return $this->apply_create( $barcode, $title, $price, $qty, $images, $uuid, $user_id, $description, $image_data, $gallery, $category_ids );
     }
 
     $product_id = isset( $args->product_id ) && is_numeric( $args->product_id ) ? (int) $args->product_id : 0;
@@ -761,7 +762,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
   }
 
   /** mode create: a new simple product, published, managing stock. */
-  private function apply_create( array $barcode, string $title, float $price, float $qty, array $images, string $uuid, int $user_id, string $client_description = '', string $image_data = '', array $gallery = [] ): array {
+  private function apply_create( array $barcode, string $title, float $price, float $qty, array $images, string $uuid, int $user_id, string $client_description = '', string $image_data = '', array $gallery = [], array $category_ids = [] ): array {
     self::require_cap( Xophz_Compass_Bazaar_Security_Capabilities::MANAGE_CATALOG );
     self::require_cap( Xophz_Compass_Bazaar_Security_Capabilities::MANAGE_STOCK );
 
@@ -795,6 +796,9 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       } catch ( WC_Data_Exception $e ) {
         // chemx-allow: the SKU already holds the code; a refused global id (taken or malformed) is not worth failing the save.
       }
+    }
+    if ( ! empty( $category_ids ) ) {
+      $product->set_category_ids( $category_ids );
     }
     if ( '' !== $client_description && '' === $product->get_description( 'edit' ) ) {
       $product->set_description( wp_kses_post( $client_description ) );
@@ -1506,6 +1510,43 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       $kept[] = $picture;
     }
     return $kept;
+  }
+
+  /**
+   * Positive, unique product_cat term IDs chosen in Quick Add (at most 20).
+   * Invalid or nonexistent IDs are silently dropped so a stale phone cache never blocks a save.
+   *
+   * @param mixed $raw category_ids from the request.
+   * @return int[]
+   */
+  public static function parse_category_ids( $raw ): array {
+    if ( is_string( $raw ) ) {
+      $decoded = json_decode( $raw, true );
+      $raw     = is_array( $decoded ) ? $decoded : [];
+    } elseif ( is_object( $raw ) ) {
+      $raw = array_values( get_object_vars( $raw ) );
+    }
+    if ( ! is_array( $raw ) ) {
+      return [];
+    }
+    $ids = [];
+    foreach ( $raw as $value ) {
+      if ( count( $ids ) >= 20 ) {
+        break;
+      }
+      if ( ! is_numeric( $value ) ) {
+        continue;
+      }
+      $id = (int) $value;
+      if ( $id <= 0 || in_array( $id, $ids, true ) ) {
+        continue;
+      }
+      if ( function_exists( 'term_exists' ) && ! term_exists( $id, 'product_cat' ) ) {
+        continue;
+      }
+      $ids[] = $id;
+    }
+    return $ids;
   }
 
   /** Save the extra pictures into the Media Library as the product gallery. A picture that will not save is left out. */
