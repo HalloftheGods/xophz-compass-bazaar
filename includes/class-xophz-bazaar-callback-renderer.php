@@ -52,6 +52,7 @@ class Xophz_Bazaar_Callback_Renderer {
 			'worldwidewebwork.com',
 			'www.worldwidewebwork.com',
 			'cardvault.worldwidewebwork.com',
+			'proposals.worldwidewebwork.com',
 			'mycompass.tempurl.host',
 		) ) );
 
@@ -81,6 +82,7 @@ class Xophz_Bazaar_Callback_Renderer {
 			'hallofthegods.com'             => 'Hall of the Gods',
 			'www.hallofthegods.com'         => 'Hall of the Gods',
 			'cardvault.worldwidewebwork.com' => 'CardVault',
+			'proposals.worldwidewebwork.com' => 'Worldwide Webwork Proposals',
 			'worldwidewebwork.com'          => 'Worldwide Webwork',
 			'www.worldwidewebwork.com'      => 'Worldwide Webwork',
 		);

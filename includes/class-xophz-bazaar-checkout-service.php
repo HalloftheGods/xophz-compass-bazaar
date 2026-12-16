@@ -16,6 +16,7 @@ if ( ! defined( 'ABSPATH' ) && ! defined( 'WPINC' ) ) {
 
 require_once __DIR__ . '/class-xophz-bazaar-stripe-key.php';
 require_once __DIR__ . '/class-xophz-bazaar-callback-renderer.php';
+require_once __DIR__ . '/class-xophz-bazaar-stripe-session-builder.php';
 
 class Xophz_Bazaar_Checkout_Service {
 
@@ -308,7 +309,7 @@ class Xophz_Bazaar_Checkout_Service {
 	 * @return array|WP_Error
 	 */
 	public static function create_stripe_session( array $data, string $method = 'GET' ) {
-		$price        = (float) ( $data['price'] ?? 0 );
+		$price        = Xophz_Bazaar_Stripe_Session_Builder::total_amount( $data, (float) ( $data['price'] ?? 0 ) );
 		$product_name = sanitize_text_field( (string) ( $data['product_name'] ?? $data['license'] ?? 'Compass Product' ) );
 		$mode         = ( $data['mode'] ?? 'payment' ) === 'subscription' ? 'subscription' : 'payment';
 		$success_url  = Xophz_Bazaar_Callback_Renderer::preserve_session_placeholder( (string) ( $data['success_url'] ?? home_url( '/callback/stripe?status=success' ) ) );
@@ -355,62 +356,16 @@ class Xophz_Bazaar_Checkout_Service {
 			);
 		}
 
-		$unit_amount = (int) round( $price * 100 );
-
-		$body = array(
-			'line_items[0][price_data][currency]'               => 'usd',
-			'line_items[0][price_data][product_data][name]'     => $product_name,
-			'line_items[0][price_data][product_data][tax_code]' => 'txcd_10103000',
-			'line_items[0][price_data][unit_amount]'            => $unit_amount,
-			'line_items[0][quantity]'                           => 1,
-			'mode'                                              => $mode,
-			'success_url'                                       => $success_url,
-			'cancel_url'                                        => $cancel_url,
-			'allow_promotion_codes'                             => 'true',
+		$body = Xophz_Bazaar_Stripe_Session_Builder::build_body(
+			$data,
+			$price,
+			$product_name,
+			$mode,
+			$success_url,
+			$cancel_url,
+			$is_diy,
+			$metadata
 		);
-
-		if ( $mode === 'subscription' ) {
-			$interval = ! empty( $data['interval'] ) ? sanitize_key( $data['interval'] ) : 'month';
-			$body['line_items[0][price_data][recurring][interval]'] = $interval;
-
-			$trial_days = isset( $data['trial_days'] ) ? intval( $data['trial_days'] ) : 0;
-			if ( $trial_days > 0 ) {
-				$body['subscription_data[trial_period_days]'] = $trial_days;
-			}
-
-			// Legacy Tesseract White Glove setup fee ($749)
-			$has_onboarding = ! $is_diy && ( strpos( strtolower( $product_name ), 'tesseract' ) !== false || strpos( strtolower( $product_name ), 'white glove' ) !== false );
-			if ( $has_onboarding ) {
-				$body['line_items[1][price_data][currency]']               = 'usd';
-				$body['line_items[1][price_data][product_data][name]']     = 'White Glove Setup & Onboarding Fee';
-				$body['line_items[1][price_data][product_data][tax_code]'] = 'txcd_10103000';
-				$body['line_items[1][price_data][unit_amount]']            = 74900;
-				$body['line_items[1][quantity]']                            = 1;
-			}
-
-			$plan_amount = '$' . number_format( $price, 2 );
-			$today_amount = $has_onboarding ? $plan_amount . ' plus the one-time $749.00 onboarding fee' : $plan_amount;
-			$body['custom_text[submit][message]'] = sprintf(
-				'You are charged %1$s today. Your plan then renews automatically at %2$s per %3$s until you cancel. Cancel any time by emailing x@mycompassconsulting.com with the subject "Cancel my plan", at least 1 day before your next billing date. By subscribing you agree to the Terms (%4$s) and Refund Policy (%5$s).',
-				$today_amount,
-				$plan_amount,
-				$interval,
-				home_url( '/terms/' ),
-				home_url( '/refund-policy/' )
-			);
-			$body['custom_text[after_submit][message]'] = 'Cancel any time by emailing x@mycompassconsulting.com with the subject "Cancel my plan" at least 1 day before your next billing date.';
-		} elseif ( sanitize_key( (string) ( $data['product'] ?? '' ) ) === 'consulting' || strpos( strtolower( $product_name ), 'consulting' ) !== false ) {
-			$body['custom_text[submit][message]'] = 'One-time payment. After checkout, book your live session at https://calendar.app.google/Y732Ak5gxuCMVoHo8 or email x@mycompassconsulting.com. Subject to Terms (' . home_url( '/terms-of-service/' ) . ') and Refund Policy (' . home_url( '/refund-policy/' ) . ').';
-		}
-
-		if ( ! empty( get_option( 'xophz_stripe_tos_url_configured', false ) ) ) {
-			$body['consent_collection[terms_of_service]'] = 'required';
-		}
-
-		// Inject tracking metadata
-		foreach ( $metadata as $m_key => $m_val ) {
-			$body[ "metadata[{$m_key}]" ] = sanitize_text_field( (string) $m_val );
-		}
 
 		$response = wp_remote_post( 'https://api.stripe.com/v1/checkout/sessions', array(
 			'headers' => array(
