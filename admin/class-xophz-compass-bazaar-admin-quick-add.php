@@ -490,12 +490,14 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
         $p      = $found['product'];
         $images = Xophz_Compass_Bazaar_Barcode_Image::clean_list( $p['image_urls'] ?? [ $p['image_url'] ] );
         $out['draft'] = [
-          'title'       => (string) $p['title'],
-          'brand'       => (string) $p['brand'],
-          'description' => (string) $p['description'],
-          'image_url'   => $images[0] ?? '',
-          'image_urls'  => $images,
-          'source'      => (string) $found['source'],
+          'title'         => (string) $p['title'],
+          'brand'         => (string) $p['brand'],
+          'description'   => (string) $p['description'],
+          'image_url'     => $images[0] ?? '',
+          'image_urls'    => $images,
+          'source'        => (string) $found['source'],
+          'weight_lbs'    => (string) ( $p['weight_lbs'] ?? '' ),
+          'weight_source' => (string) ( $p['weight_source'] ?? '' ),
         ];
         Xophz_Compass_Bazaar_Barcode_Image::remember_candidates( (int) get_current_user_id(), $code['normalized'], $images );
       }
@@ -670,7 +672,15 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       $image_data  = isset( $args->image_data ) && is_string( $args->image_data ) ? trim( $args->image_data ) : '';
       $gallery      = self::extra_pictures( $args->extra_image_data ?? null );
       $category_ids = self::parse_category_ids( $args->category_ids ?? null );
-      return $this->apply_create( $barcode, $title, $price, $qty, $images, $uuid, $user_id, $description, $image_data, $gallery, $category_ids );
+      $weight_raw   = $args->weight ?? null;
+      $weight       = null;
+      if ( null !== $weight_raw && '' !== trim( (string) $weight_raw ) ) {
+        $weight = Xophz_Compass_Bazaar_Barcode_Weight::parse_user_weight( $weight_raw );
+        if ( null === $weight ) {
+          return self::failure( 'invalid_weight', 'Weight must be between 0.01 and 150 lbs.' );
+        }
+      }
+      return $this->apply_create( $barcode, $title, $price, $qty, $images, $uuid, $user_id, $description, $image_data, $gallery, $category_ids, $weight );
     }
 
     $product_id = isset( $args->product_id ) && is_numeric( $args->product_id ) ? (int) $args->product_id : 0;
@@ -762,7 +772,7 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
   }
 
   /** mode create: a new simple product, published, managing stock. */
-  private function apply_create( array $barcode, string $title, float $price, float $qty, array $images, string $uuid, int $user_id, string $client_description = '', string $image_data = '', array $gallery = [], array $category_ids = [] ): array {
+  private function apply_create( array $barcode, string $title, float $price, float $qty, array $images, string $uuid, int $user_id, string $client_description = '', string $image_data = '', array $gallery = [], array $category_ids = [], ?string $weight = null ): array {
     self::require_cap( Xophz_Compass_Bazaar_Security_Capabilities::MANAGE_CATALOG );
     self::require_cap( Xophz_Compass_Bazaar_Security_Capabilities::MANAGE_STOCK );
 
@@ -806,6 +816,10 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     $description = self::describe_new( $product, $barcode );
     if ( empty( $description ) && '' !== $client_description ) {
       $description = $client_description;
+    }
+    $resolved_weight = self::resolve_create_weight( $weight, $product, $title, (string) $description );
+    if ( '' !== $resolved_weight ) {
+      $product->set_weight( $resolved_weight );
     }
     $product_id  = (int) $product->save();
     if ( $product_id <= 0 ) {
@@ -855,6 +869,31 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       'memory'     => self::remember_created( $barcode, $product->get_name(), $image, $description ),
     ] );
     return self::success( 'created', $product, null, $token );
+  }
+
+  /**
+   * Resolve shipping weight in lbs for a newly created product.
+   * Priority: explicit user weight -> text extraction -> category/default fallback.
+   */
+  private static function resolve_create_weight( ?string $weight, WC_Product $product, string $title, string $description ): string {
+    if ( null !== $weight && '' !== $weight ) {
+      return $weight;
+    }
+    $slugs = [];
+    if ( function_exists( 'get_term' ) ) {
+      foreach ( $product->get_category_ids() as $term_id ) {
+        $term = get_term( (int) $term_id, 'product_cat' );
+        if ( $term && ! is_wp_error( $term ) ) {
+          $slugs[] = (string) $term->slug;
+          $slugs[] = (string) $term->name;
+        }
+      }
+    }
+    $resolved = Xophz_Compass_Bazaar_Barcode_Weight::resolve_for_product(
+      [ 'title' => $title, 'description' => $description ],
+      $slugs
+    );
+    return (string) ( $resolved['weight_lbs'] ?? '' );
   }
 
   /**
@@ -1717,7 +1756,8 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
       . ' "title" (concise retail product title under 90 characters, include brand/variant when clear),'
       . ' "description" (1-2 factual sentences describing the item and key specs for an online catalog),'
       . ' "msrp" (estimated US retail MSRP in USD as a positive number like 19.99, or null if uncertain),'
-      . ' "category" (short 1-2 word retail category like "Snacks", "Toys", "Electronics", or "").';
+      . ' "category" (short 1-2 word retail category like "Snacks", "Toys", "Electronics", or ""),'
+      . ' "weight_lbs" (estimated shipping weight in US pounds including light packaging as a positive number like 0.5, minimum 0.25, or null if uncertain).';
   }
 
   private static function connector_key( string $connector_id ): string {
@@ -2111,12 +2151,26 @@ class Xophz_Compass_Bazaar_Admin_Quick_Add {
     $category = isset( $decoded['category'] ) && is_scalar( $decoded['category'] )
       ? trim( sanitize_text_field( (string) $decoded['category'] ) )
       : '';
+    $ai_weight     = Xophz_Compass_Bazaar_Barcode_Weight::parse_user_weight( $decoded['weight_lbs'] ?? null );
+    $weight_lbs    = '';
+    $weight_source = '';
+    if ( null !== $ai_weight ) {
+      $weight_lbs    = Xophz_Compass_Bazaar_Barcode_Weight::shipping_weight_from_gross( (float) $ai_weight );
+      $weight_source = '' !== $weight_lbs ? 'ai' : '';
+    }
+    if ( '' === $weight_lbs ) {
+      $from_text     = Xophz_Compass_Bazaar_Barcode_Weight::from_text( $title, $description );
+      $weight_lbs    = $from_text['weight_lbs'];
+      $weight_source = $from_text['weight_source'];
+    }
     return [
-      'title'       => $title,
-      'description' => $description,
-      'msrp'        => $msrp,
-      'category'    => $category,
-      'source'      => 'ai',
+      'title'         => $title,
+      'description'   => $description,
+      'msrp'          => $msrp,
+      'category'      => $category,
+      'weight_lbs'    => $weight_lbs,
+      'weight_source' => $weight_source,
+      'source'        => 'ai',
     ];
   }
 

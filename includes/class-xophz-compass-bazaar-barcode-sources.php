@@ -14,6 +14,9 @@
  *
  * @package Xophz_Compass_Bazaar
  */
+
+require_once __DIR__ . '/class-xophz-compass-bazaar-barcode-weight.php';
+
 class Xophz_Compass_Bazaar_Barcode_Sources {
 
   /** User-Agent the Open*Facts projects ask every API client to send. */
@@ -106,13 +109,16 @@ class Xophz_Compass_Bazaar_Barcode_Sources {
       $desc = self::field( $p['generic_name_en'] ?? ( $p['summary'] ?? ( $p['description'] ?? '' ) ) );
     }
     $out['status']  = 'found';
+    $weight         = Xophz_Compass_Bazaar_Barcode_Weight::from_open_facts( $p, $title, $desc );
     $out['product'] = [
-      'title'       => $title,
-      'brand'       => $brand,
-      'description' => $desc,
-      'category'    => self::field( $p['categories'] ?? ( $p['categories_old'] ?? '' ) ),
-      'image_url'   => $image,
-      'image_urls'  => '' !== $image ? [ $image ] : [],
+      'title'         => $title,
+      'brand'         => $brand,
+      'description'   => $desc,
+      'category'      => self::field( $p['categories'] ?? ( $p['categories_old'] ?? '' ) ),
+      'image_url'     => $image,
+      'image_urls'    => '' !== $image ? [ $image ] : [],
+      'weight_lbs'    => $weight['weight_lbs'],
+      'weight_source' => $weight['weight_source'],
     ];
     return $out;
   }
@@ -145,14 +151,18 @@ class Xophz_Compass_Bazaar_Barcode_Sources {
       return $out;
     }
     $images         = self::images( $item['images'] ?? [] );
+    $desc           = self::field( $item['description'] ?? '' );
+    $weight         = Xophz_Compass_Bazaar_Barcode_Weight::from_upcitemdb( $item, $title, $desc );
     $out['status']  = 'found';
     $out['product'] = [
-      'title'       => $title,
-      'brand'       => self::field( $item['brand'] ?? '' ),
-      'description' => self::field( $item['description'] ?? '' ),
-      'category'    => self::field( $item['category'] ?? '' ),
-      'image_url'   => $images[0] ?? '',
-      'image_urls'  => $images,
+      'title'         => $title,
+      'brand'         => self::field( $item['brand'] ?? '' ),
+      'description'   => $desc,
+      'category'      => self::field( $item['category'] ?? '' ),
+      'image_url'     => $images[0] ?? '',
+      'image_urls'    => $images,
+      'weight_lbs'    => $weight['weight_lbs'],
+      'weight_source' => $weight['weight_source'],
     ];
     $out['price_hint'] = self::price_hint( $item['lowest_recorded_price'] ?? null, $item['highest_recorded_price'] ?? null );
     return $out;
@@ -295,14 +305,20 @@ class Xophz_Compass_Bazaar_Barcode_Sources {
       $desc = self::field( $book['notes'] ?? ( $book['subtitle'] ?? '' ) );
     }
 
+    $weight = Xophz_Compass_Bazaar_Barcode_Weight::from_text( $title, $desc );
+    if ( '' === $weight['weight_lbs'] ) {
+      $weight = [ 'weight_lbs' => '0.5', 'weight_source' => 'category' ];
+    }
     $out['status'] = 'found';
     $out['product'] = [
-      'title'       => $title,
-      'brand'       => $brand,
-      'description' => $desc,
-      'category'    => $category,
-      'image_url'   => $image,
-      'image_urls'  => $images,
+      'title'         => $title,
+      'brand'         => $brand,
+      'description'   => $desc,
+      'category'      => $category,
+      'image_url'     => $image,
+      'image_urls'    => $images,
+      'weight_lbs'    => $weight['weight_lbs'],
+      'weight_source' => $weight['weight_source'],
     ];
     return $out;
   }
@@ -348,14 +364,20 @@ class Xophz_Compass_Bazaar_Barcode_Sources {
     $category = self::field( $item['categories'][0] ?? 'Books' );
     $desc = self::field( $item['description'] ?? '' );
 
+    $weight = Xophz_Compass_Bazaar_Barcode_Weight::from_text( $title, $desc );
+    if ( '' === $weight['weight_lbs'] ) {
+      $weight = [ 'weight_lbs' => '0.5', 'weight_source' => 'category' ];
+    }
     $out['status'] = 'found';
     $out['product'] = [
-      'title'       => $title,
-      'brand'       => $authors,
-      'description' => $desc,
-      'category'    => $category,
-      'image_url'   => $image,
-      'image_urls'  => $images,
+      'title'         => $title,
+      'brand'         => $authors,
+      'description'   => $desc,
+      'category'      => $category,
+      'image_url'     => $image,
+      'image_urls'    => $images,
+      'weight_lbs'    => $weight['weight_lbs'],
+      'weight_source' => $weight['weight_source'],
     ];
     return $out;
   }
@@ -402,14 +424,17 @@ class Xophz_Compass_Bazaar_Barcode_Sources {
     $route = isset( $r['route'] ) && is_array( $r['route'] ) ? self::field( $r['route'][0] ?? '' ) : '';
     $desc = trim( $dosage . ( '' !== $route ? ' - ' . $route : '' ) );
 
+    $weight = Xophz_Compass_Bazaar_Barcode_Weight::from_text( $title, $desc );
     $out['status'] = 'found';
     $out['product'] = [
-      'title'       => $title,
-      'brand'       => $labeler,
-      'description' => $desc,
-      'category'    => 'Health & Medicine',
-      'image_url'   => '',
-      'image_urls'  => [],
+      'title'         => $title,
+      'brand'         => $labeler,
+      'description'   => $desc,
+      'category'      => 'Health & Medicine',
+      'image_url'     => '',
+      'image_urls'    => [],
+      'weight_lbs'    => $weight['weight_lbs'],
+      'weight_source' => $weight['weight_source'],
     ];
     return $out;
   }
@@ -445,14 +470,17 @@ class Xophz_Compass_Bazaar_Barcode_Sources {
     $desc = self::field( $data['description'] ?? '' );
     $images = self::images( $data['images'] ?? [] );
 
+    $weight = Xophz_Compass_Bazaar_Barcode_Weight::from_text( $title, $desc );
     $out['status'] = 'found';
     $out['product'] = [
-      'title'       => $title,
-      'brand'       => $brand,
-      'description' => $desc,
-      'category'    => $category,
-      'image_url'   => $images[0] ?? '',
-      'image_urls'  => $images,
+      'title'         => $title,
+      'brand'         => $brand,
+      'description'   => $desc,
+      'category'      => $category,
+      'image_url'     => $images[0] ?? '',
+      'image_urls'    => $images,
+      'weight_lbs'    => $weight['weight_lbs'],
+      'weight_source' => $weight['weight_source'],
     ];
     return $out;
   }
@@ -493,14 +521,17 @@ class Xophz_Compass_Bazaar_Barcode_Sources {
     $image = self::field( $data['image_url'] ?? '' );
     $images = '' !== $image ? [ $image ] : [];
 
+    $weight = Xophz_Compass_Bazaar_Barcode_Weight::from_text( $title );
     $out['status'] = 'found';
     $out['product'] = [
-      'title'       => $title,
-      'brand'       => $brand,
-      'description' => '',
-      'category'    => $category,
-      'image_url'   => $image,
-      'image_urls'  => $images,
+      'title'         => $title,
+      'brand'         => $brand,
+      'description'   => '',
+      'category'      => $category,
+      'image_url'     => $image,
+      'image_urls'    => $images,
+      'weight_lbs'    => $weight['weight_lbs'],
+      'weight_source' => $weight['weight_source'],
     ];
     return $out;
   }

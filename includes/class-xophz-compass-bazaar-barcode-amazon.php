@@ -9,6 +9,9 @@
  *
  * @package Xophz_Compass_Bazaar
  */
+
+require_once __DIR__ . '/class-xophz-compass-bazaar-barcode-weight.php';
+
 class Xophz_Compass_Bazaar_Barcode_Amazon {
 
   /** Realistic desktop browser User-Agent to avoid immediate bot detection. */
@@ -158,14 +161,17 @@ class Xophz_Compass_Bazaar_Barcode_Amazon {
       }
     }
 
+    $weight         = Xophz_Compass_Bazaar_Barcode_Weight::from_text( $title );
     $out['status']  = 'found';
     $out['product'] = [
-      'title'       => $title,
-      'brand'       => $brand,
-      'description' => '',
-      'category'    => '',
-      'image_url'   => $image,
-      'image_urls'  => '' !== $image ? [ $image ] : [],
+      'title'         => $title,
+      'brand'         => $brand,
+      'description'   => '',
+      'category'      => '',
+      'image_url'     => $image,
+      'image_urls'    => '' !== $image ? [ $image ] : [],
+      'weight_lbs'    => $weight['weight_lbs'],
+      'weight_source' => $weight['weight_source'],
     ];
     $out['price_hint'] = $price_hint;
 

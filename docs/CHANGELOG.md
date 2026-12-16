@@ -5,6 +5,7 @@ All notable changes to the Compass Bazaar plugin. Newest first.
 ## 2026-12-15
 
 ### Added
+- **Smart barcode shipping weight autofill & override (`Xophz_Compass_Bazaar_Barcode_Weight`, Quick Add, Product Editor)**: Added pure PHP weight parser and category fallback resolver (`includes/class-xophz-compass-bazaar-barcode-weight.php`) with `+0.15` lb net packaging buffer and `0.25` lb minimum floor. Wired `weight_lbs` and `weight_source` across `Open*Facts`, `UPCitemdb`, `Amazon`, `OpenLibrary`, `GoogleBooks`, `openFDA`, `Brocade`, `BarcodeMonster`, `global_barcode_lookup()`, `lookupBarcode()`, and AI photo vision (`weight_lbs`). Added `weight` validation/fallback in Quick Add `apply_create()` (`$product->set_weight()`) and `saveProduct()`. Added standalone unit tests in `tests/unit/barcode-weight-test.php`.
 - Extracted `Xophz_Bazaar_Stripe_Session_Builder` (`includes/class-xophz-bazaar-stripe-session-builder.php`) supporting multi-line custom `line_items` (optional `description` and configurable/omitted `tax_code`), `invoice_creation[enabled]=true` with invoice description, footer, and mirrored metadata for one-time payments, optional `customer_email`, configurable `allow_promotion_codes`, and `custom_submit_message` overrides.
 - Added standalone unit tests in `tests/unit/stripe-session-builder-test.php`.
 - Added `proposals.worldwidewebwork.com` to trusted Bazaar return hosts and site labels in `Xophz_Bazaar_Callback_Renderer`.

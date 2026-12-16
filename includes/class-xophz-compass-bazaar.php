@@ -172,6 +172,7 @@ class Xophz_Compass_Bazaar extends Xophz_Compass_Plugin_Base {
       * Quick Add: barcode helpers (pure) and the phone-first add/restock handlers
     */
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-bazaar-barcode.php';
+    require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-bazaar-barcode-weight.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-bazaar-barcode-sources.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-bazaar-barcode-fetcher.php';
     require_once plugin_dir_path( dirname( __FILE__ ) ) . 'includes/class-xophz-compass-bazaar-barcode-details.php';

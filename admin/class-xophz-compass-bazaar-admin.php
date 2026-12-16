@@ -142,6 +142,10 @@ class Xophz_Compass_Bazaar_Admin {
       if (isset($args->sku)) {
         $product->set_sku(sanitize_text_field($args->sku));
       }
+      if (isset($args->weight)) {
+        $weight_raw = trim((string) $args->weight);
+        $product->set_weight('' !== $weight_raw ? wc_format_decimal($weight_raw) : '');
+      }
       
       // Stock fields need bazaar_manage_stock; the quantity is written after the save, through the ledger in ledger mode.
       $stock_quantity = Xophz_Compass_Bazaar_Admin_Product_Stock::apply_form($product, $args);
@@ -342,6 +346,8 @@ class Xophz_Compass_Bazaar_Admin {
       }
 
       $p = $found['product'];
+      $cat_hint = '' !== (string) ($p['category'] ?? '') ? [(string) $p['category']] : [];
+      $resolved_weight = Xophz_Compass_Bazaar_Barcode_Weight::resolve_for_product($p, $cat_hint);
       Xophz_Compass::output_json([
         'success' => true,
         'product' => [
@@ -351,7 +357,9 @@ class Xophz_Compass_Bazaar_Admin {
           'category' => $p['category'],
           'image_url' => $images[0] ?? '',
           'image_urls' => $images,
-          'barcode' => $barcode
+          'barcode' => $barcode,
+          'weight' => $resolved_weight['weight_lbs'],
+          'weight_source' => $resolved_weight['weight_source'],
         ]
       ]);
     } catch (\Throwable $e) {
@@ -404,6 +412,10 @@ class Xophz_Compass_Bazaar_Admin {
       if (null !== $memory) {
         $description = '' !== (string) ($memory['description'] ?? '') ? (string) $memory['description'] : self::cached_description($cache_key);
         if ('' !== $description || !$need_description) {
+          $cached_weight = self::cached_weight($cache_key);
+          $weight = '' !== $cached_weight['weight_lbs']
+            ? $cached_weight
+            : Xophz_Compass_Bazaar_Barcode_Weight::from_text($memory['title'], $description);
           return array_merge($empty, [
             'status' => 'found',
             'source' => 'memory',
@@ -415,6 +427,8 @@ class Xophz_Compass_Bazaar_Admin {
               'category' => '',
               'image_url' => $memory['image_url'],
               'image_urls' => '' !== $memory['image_url'] ? [$memory['image_url']] : [],
+              'weight_lbs' => $weight['weight_lbs'],
+              'weight_source' => $weight['weight_source'],
             ],
           ]);
         }
@@ -423,6 +437,14 @@ class Xophz_Compass_Bazaar_Admin {
       $cached = get_transient($cache_key);
       if (is_array($cached) && isset($cached['status'])) {
         $cached['cached'] = true;
+        if (is_array($cached['product'] ?? null) && '' === (string) ($cached['product']['weight_lbs'] ?? '')) {
+          $weight = Xophz_Compass_Bazaar_Barcode_Weight::from_text(
+            (string) ($cached['product']['title'] ?? ''),
+            (string) ($cached['product']['description'] ?? '')
+          );
+          $cached['product']['weight_lbs'] = $weight['weight_lbs'];
+          $cached['product']['weight_source'] = $weight['weight_source'];
+        }
         return array_merge($empty, $cached);
       }
     }
@@ -448,6 +470,17 @@ class Xophz_Compass_Bazaar_Admin {
     $cached = get_transient($cache_key);
     $product = is_array($cached) && is_array($cached['product'] ?? null) ? $cached['product'] : [];
     return Xophz_Compass_Bazaar_Barcode_Memory::clean_description($product['description'] ?? '');
+  }
+
+  /** The weight in this site's cached outcome for a code (empty array fields when none). */
+  private static function cached_weight(string $cache_key): array {
+    $cached = get_transient($cache_key);
+    $product = is_array($cached) && is_array($cached['product'] ?? null) ? $cached['product'] : [];
+    $weight = Xophz_Compass_Bazaar_Barcode_Weight::parse_user_weight($product['weight_lbs'] ?? null);
+    if (null === $weight) {
+      return ['weight_lbs' => '', 'weight_source' => ''];
+    }
+    return ['weight_lbs' => $weight, 'weight_source' => (string) ($product['weight_source'] ?? '')];
   }
 
   /** Ask each provider in turn following the 10-tier waterfall pipeline. @return array One merged outcome. */
