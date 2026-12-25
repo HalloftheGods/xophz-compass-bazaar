@@ -165,6 +165,11 @@ class Xophz_Bazaar_Checkout_Service {
 		// 1. Give external plugins first right of refusal via dynamic resolution hook
 		$dynamic_resolved = apply_filters( 'xophz_resolve_buy_request', null, $segments, $query );
 
+		// A plugin that refuses its own plan is final: the catalog must not sell a different one instead.
+		if ( is_wp_error( $dynamic_resolved ) ) {
+			return $dynamic_resolved;
+		}
+
 		if ( is_array( $dynamic_resolved ) && ! empty( $dynamic_resolved['handled'] ) ) {
 			$dynamic_resolved['force_test'] = $dynamic_resolved['force_test'] ?? $force_test_mode;
 

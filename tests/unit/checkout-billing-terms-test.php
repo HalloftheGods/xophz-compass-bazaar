@@ -18,7 +18,7 @@ if ( ! function_exists( 'sanitize_key' ) ) {
 }
 if ( ! function_exists( 'home_url' ) ) {
 	function home_url( $path = '' ) {
-		return 'https://example.test' . $path;
+		return ( $GLOBALS['bzt_home'] ?? 'https://example.test' ) . $path;
 	}
 }
 if ( ! function_exists( 'get_option' ) ) {
@@ -110,6 +110,24 @@ $GLOBALS['test_filters']['xophz_resolve_buy_request'] = $plugin_plan;
 check( 'buy: a visitor cannot add a trial to a plugin plan', $terms( 'unit/plan', array( 'interval' => 'year', 'trial_days' => '700' ) ), array( 'subscription', 'month', null ) );
 $GLOBALS['test_filters']['xophz_resolve_buy_request'] = $plugin_plan + array( 'trial_days' => 7 );
 check( 'buy: a plugin plan keeps its own trial', $terms( 'unit/plan', array( 'trial_days' => '700' ) ), array( 'subscription', 'month', '7' ) );
+
+// A plugin that refuses its own plan is final: no fallback to another catalog item (#8149).
+if ( ! class_exists( 'WP_Error' ) ) {
+	class WP_Error {
+		public $code;
+		public $message;
+		public $data;
+		public function __construct( $code = '', $message = '', $data = '' ) {
+			$this->code    = $code;
+			$this->message = $message;
+			$this->data    = $data;
+		}
+	}
+}
+$refusal = new WP_Error( 'plan_not_sold', 'Unit refusal', array( 'status' => 404 ) );
+$GLOBALS['test_filters']['xophz_resolve_buy_request'] = $refusal;
+check( 'buy: a plan its plugin refuses is not sold from the catalog', $terms( 'card-vault/node-lifetime', array() ), array( null, null, null ) );
+check( 'buy: the refusal reaches the buyer', Xophz_Bazaar_Checkout_Service::process_buy_request( array( 'card-vault' ), array(), 'POST' ), $refusal );
 unset( $GLOBALS['test_filters']['xophz_resolve_buy_request'] );
 
 bazaar_test_standalone( __FILE__ );

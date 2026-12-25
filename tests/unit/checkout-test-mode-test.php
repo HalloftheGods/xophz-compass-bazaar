@@ -54,6 +54,12 @@ $GLOBALS['test_environment'] = 'local';
 check( 'test mode: a local install allows it without signing in', $mode( array( 'test' => '1' ) ), 'sandbox' );
 $GLOBALS['test_environment'] = 'production';
 
+foreach ( array( 'http://mycompass' => 'sandbox', 'http://localhost:8080' => 'sandbox', 'http://shop.localhost' => 'sandbox', 'https://localhost.example.com' => 'test_mode_forbidden' ) as $home => $expected ) {
+	$GLOBALS['bzt_home'] = $home;
+	check( "test mode: a signed-out request on $home", $mode( array( 'test' => '1' ) ), $expected );
+}
+unset( $GLOBALS['bzt_home'] );
+
 // The Host header is the visitor's to send, so it never selects the test key.
 $GLOBALS['bzt_connector_keys'] = array( 'stripe_secret_key' => 'sk_live_unit', 'stripe_test_secret_key' => 'sk_test_unit' );
 $_SERVER['HTTP_HOST']          = 'localhost';

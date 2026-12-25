@@ -62,7 +62,8 @@ class Xophz_Bazaar_Stripe_Key {
 
 		$host = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
 
-		return self::is_loopback_host( $host ) || 1 === preg_match( '/\.(localhost|local)$/', $host );
+		// A name without a dot (http://mycompass) only resolves on a private network.
+		return self::is_loopback_host( $host ) || 1 === preg_match( '/^[a-z0-9-]+$|\.(localhost|local)$/', $host );
 	}
 
 	/**
