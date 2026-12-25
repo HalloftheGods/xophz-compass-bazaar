@@ -2,6 +2,11 @@
 
 All notable changes to the Compass Bazaar plugin. Newest first.
 
+## 2026-12-24
+
+### Security
+- **`/buy/...` ignores billing terms in the query string (`Xophz_Bazaar_Checkout_Service::process_buy_request`, #8137)**: `?interval=year` could bill a monthly price once a year, and `?trial_days=700` could add a long free trial. The interval and trial now come only from the checkout catalog, or from the plugin that answers `xophz_resolve_buy_request`. A subscription without an interval renews monthly; one without `trial_days` has no trial. The advertised Card Vault trials (3 days single, 7 days team) are unchanged. Tests: `tests/unit/checkout-billing-terms-test.php`.
+
 ## 2026-12-15
 
 ### Added

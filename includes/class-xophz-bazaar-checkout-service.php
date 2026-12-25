@@ -133,9 +133,6 @@ class Xophz_Bazaar_Checkout_Service {
 
 		if ( is_array( $dynamic_resolved ) && ! empty( $dynamic_resolved['handled'] ) ) {
 			$dynamic_resolved['force_test'] = $dynamic_resolved['force_test'] ?? $force_test_mode;
-			if ( ! isset( $dynamic_resolved['trial_days'] ) && isset( $query['trial_days'] ) ) {
-				$dynamic_resolved['trial_days'] = intval( $query['trial_days'] );
-			}
 
 			// Attach verified success and cancel URLs if not provided
 			if ( empty( $dynamic_resolved['success_url'] ) || empty( $dynamic_resolved['cancel_url'] ) ) {
@@ -224,8 +221,9 @@ class Xophz_Bazaar_Checkout_Service {
 
 		$device_id  = sanitize_text_field( (string) ( $query['device_id'] ?? $query['deviceId'] ?? '' ) );
 		$tier_id    = sanitize_key( (string) ( $target_item['tier'] ?? $resolved_key ) );
-		$interval   = $target_item['interval'] ?? ( $query['interval'] ?? ( $mode === 'subscription' ? 'month' : '' ) );
-		$trial_days = isset( $target_item['trial_days'] ) ? intval( $target_item['trial_days'] ) : ( isset( $query['trial_days'] ) ? intval( $query['trial_days'] ) : 0 );
+		// Billing terms come from the catalog only: the query string is the visitor's to edit.
+		$interval   = $target_item['interval'] ?? ( $mode === 'subscription' ? 'month' : '' );
+		$trial_days = intval( $target_item['trial_days'] ?? 0 );
 
 		// Determine Success & Cancel URLs
 		$return_url = ! empty( $query['return_url'] ) ? esc_url_raw( $query['return_url'] ) : '';
