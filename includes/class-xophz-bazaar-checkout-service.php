@@ -114,6 +114,41 @@ class Xophz_Bazaar_Checkout_Service {
 	}
 
 	/**
+	 * Whether a checkout request runs in Stripe test mode.
+	 *
+	 * Asked for with `test`, `test_mode` or `sandbox`, or implied by returning to a local app.
+	 * Only administrators and local installs get it. An explicit request from anyone else is
+	 * refused, so a signed-out tester is never sent to a live checkout by surprise.
+	 *
+	 * @param array $query Query string parameters.
+	 * @return bool|WP_Error
+	 */
+	public static function resolve_test_mode( array $query ) {
+		$is_requested = ! empty( $query['test'] ) || ! empty( $query['test_mode'] ) || ! empty( $query['sandbox'] );
+
+		if ( ! $is_requested && ! self::returns_to_local_app( $query ) ) {
+			return false;
+		}
+		if ( Xophz_Bazaar_Stripe_Key::may_use_test_mode() ) {
+			return true;
+		}
+
+		return $is_requested
+			? new WP_Error( 'test_mode_forbidden', 'Test checkouts are for administrators only. Sign in to this site as an administrator, then open this link again.', array( 'status' => 403 ) )
+			: false;
+	}
+
+	private static function returns_to_local_app( array $query ): bool {
+		foreach ( array( 'return_origin', 'return_url' ) as $key ) {
+			$url = $query[ $key ] ?? '';
+			if ( is_string( $url ) && Xophz_Bazaar_Stripe_Key::is_loopback_host( (string) wp_parse_url( $url, PHP_URL_HOST ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Process a `/buy/...` route request dynamically.
 	 *
 	 * @param array  $segments Path segments (e.g. ['singles', 'card-1042', 'vendor-9'] or ['bronze']).
@@ -122,11 +157,10 @@ class Xophz_Bazaar_Checkout_Service {
 	 * @return array|WP_Error
 	 */
 	public static function process_buy_request( array $segments, array $query = array(), string $method = 'GET' ) {
-		// Detect sandbox / test checkout request
-		$test_requested  = ! empty( $query['test'] ) || ! empty( $query['test_mode'] ) || ! empty( $query['sandbox'] );
-		$from_local      = ( ! empty( $query['return_origin'] ) && ( strpos( $query['return_origin'], 'localhost' ) !== false || strpos( $query['return_origin'], '127.0.0.1' ) !== false ) )
-			|| ( ! empty( $query['return_url'] ) && ( strpos( $query['return_url'], 'localhost' ) !== false || strpos( $query['return_url'], '127.0.0.1' ) !== false ) );
-		$force_test_mode = $test_requested || $from_local;
+		$force_test_mode = self::resolve_test_mode( $query );
+		if ( is_wp_error( $force_test_mode ) ) {
+			return $force_test_mode;
+		}
 
 		// 1. Give external plugins first right of refusal via dynamic resolution hook
 		$dynamic_resolved = apply_filters( 'xophz_resolve_buy_request', null, $segments, $query );

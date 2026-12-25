@@ -41,18 +41,25 @@ if ( ! function_exists( 'esc_url_raw' ) ) {
 		return preg_match( '#^https?://#i', $url ) ? $url : '';
 	}
 }
+if ( ! function_exists( 'wp_parse_url' ) ) {
+	function wp_parse_url( $url, $component = -1 ) {
+		return parse_url( $url, $component );
+	}
+}
 if ( ! function_exists( 'is_wp_error' ) ) {
 	function is_wp_error( $value ) {
 		return $value instanceof WP_Error;
 	}
 }
 if ( ! function_exists( 'wp_is_connector_registered' ) ) {
-	define( 'BAZAAR_UNIT_STRIPE_KEY', 'sk_test_unit' );
 	function wp_is_connector_registered( $id ) {
 		return true;
 	}
+	/** Reads $GLOBALS['bzt_connector_keys'][ $id ] through an environment variable; a test key by default. */
 	function wp_get_connector( $id ) {
-		return array( 'authentication' => array( 'constant_name' => 'BAZAAR_UNIT_STRIPE_KEY' ) );
+		$keys = $GLOBALS['bzt_connector_keys'] ?? array( $id => 'sk_test_unit' );
+		putenv( 'BAZAAR_UNIT_STRIPE_KEY=' . ( $keys[ $id ] ?? '' ) );
+		return array( 'authentication' => array( 'env_var_name' => 'BAZAAR_UNIT_STRIPE_KEY' ) );
 	}
 }
 if ( ! function_exists( 'wp_remote_post' ) ) {

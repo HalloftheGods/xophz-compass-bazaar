@@ -5,6 +5,7 @@ All notable changes to the Compass Bazaar plugin. Newest first.
 ## 2026-12-24
 
 ### Security
+- **Stripe test mode on `/buy/...` is for administrators only (`Xophz_Bazaar_Checkout_Service::resolve_test_mode`, #8148)**: any visitor could switch a checkout to the Stripe test key with `?test=1`, `?test_mode=1`, `?sandbox=1` or a return URL containing `localhost`. To test, sign in with `manage_options` on that site and add `?test=1`; local installs need no sign-in. Anyone else gets a 403 `test_mode_forbidden`. A return URL to a local app selects test mode for administrators only, and matches the exact host. The `Host` header no longer selects the test key, and test mode never falls back to a live key. Tests: `tests/unit/checkout-test-mode-test.php`.
 - **`/buy/...` ignores billing terms in the query string (`Xophz_Bazaar_Checkout_Service::process_buy_request`, #8137)**: `?interval=year` could bill a monthly price once a year, and `?trial_days=700` could add a long free trial. The interval and trial now come only from the checkout catalog, or from the plugin that answers `xophz_resolve_buy_request`. A subscription without an interval renews monthly; one without `trial_days` has no trial. The advertised Card Vault trials (3 days single, 7 days team) are unchanged. Tests: `tests/unit/checkout-billing-terms-test.php`.
 
 ## 2026-12-15

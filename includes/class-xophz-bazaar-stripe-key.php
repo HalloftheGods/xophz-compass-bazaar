@@ -49,18 +49,39 @@ class Xophz_Bazaar_Stripe_Key {
 	}
 
 	/**
-	 * Whether this request is running on a local development host.
+	 * Whether this site is a local development install.
+	 *
+	 * Reads the site's own configuration, never the Host header, which the visitor controls.
 	 *
 	 * @return bool
 	 */
 	private static function is_local(): bool {
-		if ( defined( 'WP_ENVIRONMENT_TYPE' ) && in_array( WP_ENVIRONMENT_TYPE, array( 'local', 'development' ), true ) ) {
+		if ( in_array( wp_get_environment_type(), array( 'local', 'development' ), true ) ) {
 			return true;
 		}
 
-		$host = ! empty( $_SERVER['HTTP_HOST'] ) ? (string) $_SERVER['HTTP_HOST'] : '';
+		$host = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
 
-		return '' !== $host && ( strpos( $host, 'localhost' ) !== false || strpos( $host, '127.0.0.1' ) !== false || strpos( $host, '.local' ) !== false );
+		return self::is_loopback_host( $host ) || 1 === preg_match( '/\.(localhost|local)$/', $host );
+	}
+
+	/**
+	 * Whether a host name is this machine.
+	 *
+	 * @param string $host Host without scheme or port.
+	 * @return bool
+	 */
+	public static function is_loopback_host( string $host ): bool {
+		return in_array( strtolower( $host ), array( 'localhost', '127.0.0.1', '[::1]' ), true );
+	}
+
+	/**
+	 * Whether the current user may run a checkout in Stripe test mode.
+	 *
+	 * @return bool
+	 */
+	public static function may_use_test_mode(): bool {
+		return self::is_local() || current_user_can( 'manage_options' );
 	}
 
 	/**
@@ -68,7 +89,8 @@ class Xophz_Bazaar_Stripe_Key {
 	 *
 	 * Live checkouts use the `stripe_secret_key` connector. Sandbox checkouts (forced, or on a
 	 * local host) use `stripe_test_secret_key` so a test request can never charge the live
-	 * account. With no live key configured the test key is used, as before.
+	 * account: with no test key saved, a forced sandbox checkout gets '' rather than the live key.
+	 * With no live key configured the test key is used.
 	 *
 	 * @param bool $force_test Whether to force selection of the Stripe Test Key.
 	 * @return string
@@ -81,6 +103,10 @@ class Xophz_Bazaar_Stripe_Key {
 		}
 
 		$live_key = self::get_connector_key( 'stripe_secret_key' );
+
+		if ( $force_test && 1 !== preg_match( '/^(sk|rk)_test_/', $live_key ) ) {
+			return '';
+		}
 
 		return '' !== $live_key ? $live_key : $test_key;
 	}
